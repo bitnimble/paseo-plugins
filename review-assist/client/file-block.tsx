@@ -4,7 +4,7 @@ import { type ReactNode, memo, useCallback, useContext, useMemo, useRef, useStat
 import { Animated, Pressable, Text, View } from "react-native";
 import type { CommentDraft } from "../kit/client/comments";
 import { ChangeStats, FileLabel, Tabs } from "../kit/client/controls";
-import { MarkdownBody } from "../kit/client/markdown-view";
+import { MarkdownBody, openExternalLink } from "../kit/client/markdown-view";
 import { MermaidBody } from "../kit/client/mermaid-view";
 import { STICKY } from "../kit/client/palette";
 import type { SyntaxPalette } from "../kit/client/syntax-colors";
@@ -204,6 +204,7 @@ export const FileBlockView = memo(function FileBlockView({
           view="diff"
           noteStyle={styles.note}
           fallback={textBody()}
+          linkOpener={openExternalLink}
         />
       );
     }

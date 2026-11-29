@@ -11,7 +11,15 @@ export interface CommentStore {
 }
 
 export interface CommentActions {
-  compose(filePath: string, blockKey: string, lines: readonly SideLine[], start: number, end: number, extend: boolean): void;
+  compose(
+    filePath: string,
+    blockKey: string,
+    lines: readonly SideLine[],
+    start: number,
+    end: number,
+    extend: boolean,
+    excerpt: string | null,
+  ): void;
   edit(comment: DraftComment): void;
   cancel(): void;
   submit(target: CommentTarget, body: string, suggestion: Suggestion | null): void;
@@ -25,13 +33,21 @@ export function useCommentDrafts(store: CommentStore): { draft: CommentDraft | n
   latest.current = { store, draft };
   const actions = useMemo(
     (): CommentActions => ({
-      compose: (filePath, blockKey, lines, start, end, extend) =>
+      compose: (filePath, blockKey, lines, start, end, extend, excerpt) =>
         setDraft((current): CommentDraft => {
           const same = current?.kind === "new" && current.blockKey === blockKey ? current : null;
           const from = same == null ? -1 : lines.indexOf(same.lines[same.start]);
           const to = same == null ? -1 : lines.indexOf(same.lines[same.end]);
-          if (!extend || from < 0 || to < 0) return { kind: "new", filePath, blockKey, lines, start, end };
-          return { kind: "new", filePath, blockKey, lines, start: Math.min(from, start), end: Math.max(to, end) };
+          if (same == null || !extend || from < 0 || to < 0) return { kind: "new", filePath, blockKey, lines, start, end, excerpt };
+          return {
+            kind: "new",
+            filePath,
+            blockKey,
+            lines,
+            start: Math.min(from, start),
+            end: Math.max(to, end),
+            excerpt: excerpt ?? same.excerpt,
+          };
         }),
       edit: (comment) => setDraft({ kind: "edit", comment }),
       cancel: () => setDraft(null),
@@ -65,7 +81,8 @@ export function fileComments(
   return {
     comments,
     draft,
-    compose: (lines, start, end, extend = false) => actions.compose(path, blockKey, lines, start, end, extend),
+    compose: (lines, start, end, extend = false, excerpt = null) =>
+      actions.compose(path, blockKey, lines, start, end, extend, excerpt),
     edit: actions.edit,
     cancel: actions.cancel,
     submit: actions.submit,

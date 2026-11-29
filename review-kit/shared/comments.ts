@@ -13,6 +13,7 @@ export function commentTarget(
   lines: readonly SideLine[],
   start: number,
   end: number,
+  excerpt: string | null = null,
 ): CommentTarget | null {
   const target = lines[end];
   if (target == null) return null;
@@ -33,6 +34,7 @@ export function commentTarget(
       targetLine: contextLine(target),
       lines: around.map(contextLine),
     },
+    excerpt,
   };
 }
 

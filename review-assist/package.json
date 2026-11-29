@@ -47,7 +47,10 @@
   "dependencies": {
     "@babel/core": "^7.29.7",
     "@babel/plugin-transform-classes": "^7.29.7",
+    "@codemirror/language": "6.12.4",
+    "@codemirror/legacy-modes": "^6.5.5",
     "@getpaseo/highlight": "0.12.0",
+    "@lezer/highlight": "^1.2.5",
     "@resvg/resvg-wasm": "^2.6.2",
     "esbuild": "^0.25.12",
     "fflate": "^0.8.3",

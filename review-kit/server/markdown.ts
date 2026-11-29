@@ -16,6 +16,8 @@ interface Parsed {
   readonly placed: Placed;
   /** The source it was lexed from, which in a quote or list item has their markers taken off. */
   readonly raw: string;
+  /** A fenced code block, whose first line is its fence. */
+  readonly fenced: boolean;
 }
 
 interface Located {
@@ -63,8 +65,8 @@ function parse(source: string): Located[] {
   const parsed: Parsed[] = [];
   const front = FRONT_MATTER.exec(source)?.[0] ?? "";
   if (front !== "") {
-    const placed: Placed = { quote: 0, list: null, block: codeBlock(front.trimEnd(), "yaml") };
-    parsed.push({ placed, raw: front });
+    const placed: Placed = { quote: 0, list: null, block: codeBlock(front.replace(/\r/g, "").trimEnd(), "yaml") };
+    parsed.push({ placed, raw: front, fenced: false });
   }
   // Blank lines in its place keep the rest of the document on its own line numbers.
   const body = front.replace(/[^\n]/g, "") + source.slice(front.length);
@@ -79,7 +81,8 @@ function known(tokens: Token[] | undefined): readonly MarkedToken[] {
 
 function addBlocks(tokens: readonly MarkedToken[], context: Context, out: Parsed[]): void {
   for (const token of tokens) {
-    const add = (block: MarkdownBlock) => out.push({ placed: { ...context, block }, raw: token.raw });
+    const add = (block: MarkdownBlock, fenced = false) =>
+      out.push({ placed: { ...context, block }, raw: token.raw, fenced });
     switch (token.type) {
       case "heading":
         add({ kind: "heading", depth: token.depth, runs: runsOf(token.tokens) });
@@ -91,7 +94,7 @@ function addBlocks(tokens: readonly MarkedToken[], context: Context, out: Parsed
         add({ kind: "text", runs: token.tokens == null ? textRuns(token.text, PLAIN) : runsOf(token.tokens) });
         break;
       case "code":
-        add(codeBlock(token.text, token.lang?.trim().split(/\s+/)[0] || null));
+        add(codeBlock(token.text, token.lang?.trim().split(/\s+/)[0] || null), token.codeBlockStyle !== "indented");
         break;
       case "html":
         if (!/^\s*<!--[\s\S]*-->\s*$/.test(token.text)) add(codeBlock(token.text.trimEnd(), "html"));
@@ -125,7 +128,7 @@ function addItem(item: Tokens.ListItem, marker: string, context: Context, out: P
     out[start] = { ...first, placed: { ...first.placed, list: { depth, marker } } };
   } else {
     const placed: Placed = { quote: context.quote, list: { depth, marker }, block: { kind: "text", runs: [] } };
-    out.splice(start, 0, { placed, raw: item.raw.split("\n")[0] });
+    out.splice(start, 0, { placed, raw: item.raw.split("\n")[0], fenced: false });
   }
 }
 
@@ -136,7 +139,7 @@ function itemMarker(list: Tokens.List, item: Tokens.ListItem, index: number): st
 }
 
 function tableRow(cells: readonly Tokens.TableCell[], header: boolean): TableRow {
-  return { header, cells: cells.map((cell) => runsOf(cell.tokens)), change: null };
+  return { header, cells: cells.map((cell) => runsOf(cell.tokens)), change: null, line: null };
 }
 
 function codeBlock(text: string, language: string | null): MarkdownBlock {
@@ -144,7 +147,27 @@ function codeBlock(text: string, language: string | null): MarkdownBlock {
   return {
     kind: "code",
     language,
-    lines: text.split("\n").map((line, index) => ({ text: line, change: null, tokens: tokens?.[index] ?? null })),
+    lines: text
+      .split("\n")
+      .map((line, index) => ({ text: line, change: null, tokens: tokens?.[index] ?? null, line: null })),
+  };
+}
+
+/** Where `block`'s code lines or table rows sit among `lines[from..to]`, behind any quote and list markers. */
+function placeLines(block: MarkdownBlock, lines: readonly string[], from: number, to: number): MarkdownBlock {
+  if (block.kind === "table") {
+    // Each row is one line, and the delimiter row follows the header.
+    const at = (index: number) => from + (index === 0 ? 0 : index + 1);
+    return { ...block, rows: block.rows.map((row, index) => ({ ...row, line: at(index) <= to ? at(index) : null })) };
+  }
+  if (block.kind !== "code") return block;
+  let cursor = from;
+  return {
+    ...block,
+    lines: block.lines.map((code) => {
+      while (cursor <= to && !lines[cursor].replace(/\r$/, "").endsWith(code.text)) cursor++;
+      return { ...code, line: cursor <= to ? cursor++ : null };
+    }),
   };
 }
 
@@ -160,14 +183,15 @@ function locate(lines: readonly string[], parsed: readonly Parsed[]): Located[] 
     return loose;
   };
   let cursor = 0;
-  return parsed.map(({ placed, raw }) => {
+  return parsed.map(({ placed, raw, fenced }) => {
     const written = raw.trim().split("\n");
     const start = written[0] === "" ? -1 : find(written[0].trim(), cursor);
     if (start < 0) return { placed, lines: null };
     // Quotes and list items take their markers off a block's lines, never whole lines.
     const end = Math.min(lines.length - 1, start + written.length - 1);
     cursor = end + 1;
-    return { placed, lines: { start, end } };
+    const block = placeLines(placed.block, lines, fenced ? start + 1 : start, end);
+    return { placed: { ...placed, block }, lines: { start, end } };
   });
 }
 
@@ -267,10 +291,11 @@ function diffDocuments(old: readonly Located[], now: readonly Located[]): Markdo
   );
 }
 
-/** Without an ordered item's number, so renumbering a list leaves its items unchanged. */
+/** Without an ordered item's number or where code lines sit, so renumbering or moving leaves a block unchanged. */
 function blockKey({ placed }: Located): string {
   const marker = placed.list?.marker?.replace(/^\d+\.$/, "#.") ?? null;
-  return JSON.stringify(placed.list == null ? placed : { ...placed, list: { ...placed.list, marker } });
+  const unplaced = (key: string, value: unknown) => (key === "line" ? undefined : value);
+  return JSON.stringify(placed.list == null ? placed : { ...placed, list: { ...placed.list, marker } }, unplaced);
 }
 
 function entry(change: MarkdownEntry["change"], placed: Placed, at: Located, side: "old" | "new"): MarkdownEntry {
@@ -349,11 +374,13 @@ function mergeTables(a: TableBlock, b: TableBlock): TableBlock {
     header: row.header,
     cells: columns.map(({ old }) => cellAt(row, old)),
     change: "removed",
+    line: row.line,
   });
   const onlyAdded = (row: TableRow): TableRow => ({
     header: row.header,
     cells: columns.map(({ now }) => cellAt(row, now)),
     change: "added",
+    line: row.line,
   });
   const rows = interleaveGroups(
     pairs,
@@ -409,7 +436,7 @@ function mergeRow(a: TableRow, b: TableRow, columns: readonly Column[]): TableRo
     const after = cellAt(b, now);
     return mergeRuns(before, after) ?? [...withChange(before, "removed"), ...withChange(after, "added")];
   });
-  return { header: b.header, cells, change: null };
+  return { header: b.header, cells, change: null, line: b.line };
 }
 
 function cellAt(row: TableRow | undefined, index: number | null): MarkdownRun[] {

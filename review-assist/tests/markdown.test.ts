@@ -206,7 +206,7 @@ test("a large code block compares quickly", () => {
   assert.ok(performance.now() - started < 2000);
   assert.deepEqual(
     entry.block.kind === "code" ? entry.block.lines.filter(({ change }) => change != null) : [],
-    [{ text: "inserted", change: "added", tokens: null }],
+    [{ text: "inserted", change: "added", tokens: null, line: 10_001 }],
   );
 });
 
@@ -302,5 +302,85 @@ test("a fenced block keeps its language and colors the lines of a language the h
   assert.equal(code.language, "typescript");
   assert.deepEqual(code.lines[0].tokens?.slice(0, 2), [5, HIGHLIGHT_STYLES.indexOf("keyword")]);
   assert.equal(diagram.language, "mermaid");
-  assert.deepEqual(diagram.lines, [{ text: "graph TD", change: null, tokens: null }]);
+  assert.deepEqual(diagram.lines, [{ text: "graph TD", change: null, tokens: null, line: 5 }]);
+});
+
+test("languages Paseo's highlighter lacks, like SQL and shell, are colored too", () => {
+  const blocks = entries("", "```sql\nSELECT 1 FROM t;\n```\n\n```bash\necho hi # greet\n```\n").map(({ block }) => block);
+  const styles = blocks.map((block) =>
+    block.kind === "code" ? (block.lines[0].tokens ?? []).filter((_, i) => i % 2 === 1).map((style) => HIGHLIGHT_STYLES[style] ?? null) : [],
+  );
+  assert.deepEqual(styles, [
+    ["keyword", null, "number", null, "keyword", null, "punctuation"],
+    ["variable", null, "comment"],
+  ]);
+});
+
+test("each code line knows the line it's written on, inside lists and quotes, on the side it's from", () => {
+  const before = "- step:\n\n  ```\n  old\n  same\n  ```\n";
+  const after = "Intro.\n\n- step:\n\n  ```\n  same\n  new\n  ```\n\n> ```\n> quoted\n> ```\n";
+  const code = entries(before, after).flatMap(({ block }) => (block.kind === "code" ? [block.lines] : []));
+  assert.deepEqual(
+    code.map((lines) => lines.map(({ text, change, line }) => [text, change, line])),
+    [
+      [
+        ["old", "removed", 3],
+        ["same", null, 5],
+        ["new", "added", 6],
+      ],
+      [["quoted", null, 10]],
+    ],
+  );
+});
+
+test("a fence inside a quote isn't taken for the code's blank first line", () => {
+  const [entry] = entries("", "> ```js\n>\n> run()\n> ```\n");
+  assert.deepEqual(
+    entry.block.kind === "code" ? entry.block.lines.map(({ text, line }) => [text, line]) : [],
+    [
+      ["", 1],
+      ["run()", 2],
+    ],
+  );
+});
+
+test("CRLF front matter and an indented block that shows a fence still find their lines", () => {
+  const lines = (source: string) =>
+    entries("", source).flatMap(({ block }) => (block.kind === "code" ? block.lines.map(({ text, line }) => [text, line]) : []));
+  assert.deepEqual(lines("---\r\ntitle: x\r\n---\r\n# T\r\n"), [
+    ["---", 0],
+    ["title: x", 1],
+    ["---", 2],
+  ]);
+  assert.deepEqual(lines("Intro.\n\n    ```js\n    run()\n"), [
+    ["```js", 2],
+    ["run()", 3],
+  ]);
+});
+
+test("a fence's language named like an object property is just unknown", () => {
+  assert.equal(markdownDiff("", "```constructor\nx\n```\n").status, "ready");
+});
+
+test("each table row knows its line, past the delimiter row, on the side it's from", () => {
+  const before = "| Name | Size |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n";
+  const after = "Intro.\n\n| Name | Size |\n| --- | --- |\n| a | 1 |\n| c | 3 |\n";
+  const [, table] = entries(before, after);
+  assert.deepEqual(
+    table.block.kind === "table" ? table.block.rows.map(({ change, line }) => [change, line]) : [],
+    [
+      [null, 2],
+      [null, 4],
+      ["removed", 3],
+      ["added", 5],
+    ],
+  );
+});
+
+test("a code block moved down the document stays unchanged", () => {
+  const block = "```\nconst a = 1;\n```\n";
+  assert.deepEqual(
+    entries(block, `New intro.\n\n${block}`).map(({ change }) => change),
+    ["added", "same"],
+  );
 });

@@ -193,19 +193,31 @@ const markdownBlockSchema = z.discriminatedUnion("kind", [
     kind: z.literal("code"),
     /** The fence's language, as written. */
     language: z.string().nullable(),
-    /** `tokens` null where the highlighter doesn't know the language. */
-    lines: z.array(z.object({ text: z.string(), change: markdownChangeSchema.nullable(), tokens: tokensSchema.nullable() })),
+    /**
+     * `tokens` null where the highlighter doesn't know the language. `line` is where it's written, from 0, in
+     * `before` when `removed` or in a removed block, else in `after`; null when not found.
+     */
+    lines: z.array(
+      z.object({
+        text: z.string(),
+        change: markdownChangeSchema.nullable(),
+        tokens: tokensSchema.nullable(),
+        line: z.number().int().nullable(),
+      }),
+    ),
   }),
   z.object({
     kind: z.literal("table"),
     columns: z.array(
       z.object({ align: z.enum(["left", "center", "right"]).nullable(), change: markdownChangeSchema.nullable() }),
     ),
+    /** `line` as a code line's. */
     rows: z.array(
       z.object({
         header: z.boolean(),
         cells: z.array(z.array(markdownRunSchema)),
         change: markdownChangeSchema.nullable(),
+        line: z.number().int().nullable(),
       }),
     ),
   }),
@@ -263,6 +275,8 @@ export const draftCommentSchema = z.object({
   context: z.object({ hunkHeader: z.string(), targetLine: contextLineSchema, lines: z.array(contextLineSchema) }),
   /** New-side lines `startLine` to `lineNumber` as they were, and what to replace them with, joined by "\n". */
   suggestion: z.object({ original: z.string(), replacement: z.string() }).nullable().default(null),
+  /** The text within the lines the comment is about, when it's narrower than them. */
+  excerpt: z.string().nullable().default(null),
   createdAt: z.string(),
 });
 export type DraftComment = z.infer<typeof draftCommentSchema>;

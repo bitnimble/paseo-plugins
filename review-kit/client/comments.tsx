@@ -21,14 +21,18 @@ export type CommentDraft =
       readonly lines: readonly SideLine[];
       readonly start: number;
       readonly end: number;
+      readonly excerpt: string | null;
     }
   | { readonly kind: "edit"; readonly comment: DraftComment };
 
 export interface FileComments {
   readonly comments: readonly DraftComment[];
   readonly draft: CommentDraft | null;
-  /** `extend` widens the open new comment, when it is on the same `lines`, instead of replacing it. */
-  compose(lines: readonly SideLine[], start: number, end: number, extend?: boolean): void;
+  /**
+   * `extend` widens the open new comment, when it is on the same `lines`, instead of replacing it; `excerpt` is
+   * the text in the lines it's about, which a widened comment keeps unless given another.
+   */
+  compose(lines: readonly SideLine[], start: number, end: number, extend?: boolean, excerpt?: string | null): void;
   edit(comment: DraftComment): void;
   cancel(): void;
   submit(target: CommentTarget, body: string, suggestion: Suggestion | null): void;
@@ -58,7 +62,7 @@ export function cardLine(card: Card, lines: readonly SideLine[]): number {
 }
 
 export function draftTarget(file: DiffFile, draft: CommentDraft): CommentTarget | null {
-  return draft.kind === "edit" ? draft.comment : commentTarget(file, draft.lines, draft.start, draft.end);
+  return draft.kind === "edit" ? draft.comment : commentTarget(file, draft.lines, draft.start, draft.end, draft.excerpt);
 }
 
 /** What `draft` covers, if shown in `views`: a new comment belongs to the lines it was opened on. */
@@ -188,6 +192,7 @@ function CommentCard({
         <Button theme={theme} size="xs" variant="ghost" label="Edit" onPress={onEdit} />
         <Button theme={theme} size="xs" variant="ghost" label="Delete" onPress={onDelete} />
       </View>
+      <Excerpt theme={theme} excerpt={comment.excerpt} />
       {comment.body === "" ? null : (
         <Text style={{ fontSize: 14, lineHeight: 20, color: theme.colors.foreground }} selectable>
           {comment.body}
@@ -195,6 +200,19 @@ function CommentCard({
       )}
       {comment.suggestion == null ? null : <SuggestionPreview theme={theme} suggestion={comment.suggestion} />}
     </View>
+  );
+}
+
+function Excerpt({ theme, excerpt }: { theme: PluginTheme; excerpt: string | null }) {
+  if (excerpt == null) return null;
+  const { colors } = theme;
+  return (
+    <Text
+      numberOfLines={3}
+      style={{ fontSize: 13, lineHeight: 18, color: colors.foregroundMuted, borderLeftWidth: 2, borderLeftColor: colors.accent, paddingLeft: 8 }}
+    >
+      {excerpt}
+    </Text>
   );
 }
 
@@ -266,6 +284,7 @@ function CommentComposer({
         {rangeDescription(target)}
         {extendable && !hasMouse() ? " · Long-press another line number to extend" : ""}
       </Text>
+      <Excerpt theme={theme} excerpt={target.excerpt} />
       <TextInput
         accessibilityLabel={`Comment on ${rangeLabel(target).toLowerCase()}`}
         autoFocus={initialSuggestion == null}

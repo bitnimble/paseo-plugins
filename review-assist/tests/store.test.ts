@@ -156,6 +156,7 @@ test("viewed marks and comments persist through concurrent writes and a new guid
       lines: [],
     },
     suggestion: null,
+    excerpt: null,
     createdAt: "2026-10-21T00:00:00.000Z",
   };
   await Promise.all([save(comment), save({ ...comment, id: "c2" })]);

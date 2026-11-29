@@ -17,6 +17,7 @@ function comment(id: string, body: string): DraftComment {
       lines: [],
     },
     suggestion: null,
+    excerpt: null,
     createdAt: "2026-10-21T00:00:00.000Z",
   };
 }

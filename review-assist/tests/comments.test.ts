@@ -74,6 +74,7 @@ test("a comment anchors on its last line, in the file that line exists in", () =
         { oldLineNumber: null, newLineNumber: 4, type: "add", content: "D" },
       ],
     },
+    excerpt: null,
   });
   const removed = commentTarget(block.file, sides.original.lines, 1, 1);
   assert.equal(removed?.side, "old");
@@ -124,14 +125,18 @@ test("comments go to the agent as Paseo's review attachment, steering its turn",
     baseRef: "abc123",
     reviewer: { kind: "agent", id: "recent" },
     message: "  ",
-    comments: [draft(added, "1", "Name these."), draft(removed, "2", "Keep b.\nIt's used.")],
+    comments: [
+      draft(added, "1", "Name these."),
+      draft(removed, "2", "Keep b.\nIt's used."),
+      draft({ ...added, startLine: 3, lineNumber: 3, excerpt: 'the "c"' }, "4", "Typo."),
+    ],
     applied: [draft({ ...added, startLine: 1, lineNumber: 1 }, "3", "")],
   });
   const [{ id, text, options }] = sent;
   assert.equal(id, "recent");
   assert.equal(
     text,
-    "Please address these review comments.\n\n- f.ts lines 2–4: Name these.\n- f.ts line 2 of the old file: Keep b.\n  It's used.\n\nI've already made these edits myself:\n- f.ts line 1",
+    'Please address these review comments.\n\n- f.ts lines 2–4: Name these.\n- f.ts line 2 of the old file: Keep b.\n  It\'s used.\n- f.ts line 3, on "the \\"c\\"": Typo.\n\nI\'ve already made these edits myself:\n- f.ts line 1',
   );
   assert.equal(options.activeTurnBehavior, "steer");
   const attachment = ReviewAttachmentSchema.parse(options.attachments?.[0]);
@@ -142,6 +147,7 @@ test("comments go to the agent as Paseo's review attachment, steering its turn",
     [
       ["f.ts", "new", 4, "Lines 2–4: Name these."],
       ["f.ts", "old", 2, "Keep b.\nIt's used."],
+      ["f.ts", "new", 3, 'On "the \\"c\\"": Typo.'],
     ],
   );
 });
@@ -180,6 +186,7 @@ test("submitting writes the edits' comments away in one change before sending, a
       targetLine: { oldLineNumber: null, newLineNumber: line, type: "add", content: "" },
       lines: [],
     },
+    excerpt: null,
   });
   const edit = { ...draft(at(2), "edit", "Split."), suggestion: { original: "B", replacement: "B1\nB2" } };
   const plain = draft(at(4), "plain", "Why D?");

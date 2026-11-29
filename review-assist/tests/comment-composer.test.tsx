@@ -29,7 +29,7 @@ function renderComposer(): jest.Mock {
     remove: () => undefined,
   };
   const lines = file.hunks[0].lines;
-  const card = { kind: "new", filePath: "a.ts", blockKey: "0:a.ts", lines, start: 1, end: 1 } as const;
+  const card = { kind: "new", filePath: "a.ts", blockKey: "0:a.ts", lines, start: 1, end: 1, excerpt: null } as const;
   render(<CommentSlot theme={theme} file={file} card={card} comments={comments} />);
   fireEvent.changeText(screen.getByLabelText("Comment on line 1"), "  looks off ");
   return submit;

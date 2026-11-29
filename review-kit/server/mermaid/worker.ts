@@ -134,19 +134,10 @@ function writtenConfig(palette: MermaidPalette): MermaidConfig {
     ...BASE_CONFIG,
     theme: "base",
     themeVariables: {
-      darkMode: palette.dark,
-      fontFamily: FONT_FAMILY,
-      fontSize: `${FONT_SIZE}px`,
-      background: palette.background,
+      ...baseVariables(palette),
       primaryColor: hues[0],
       secondaryColor: hues[1],
       tertiaryColor: hues[2],
-      primaryTextColor: palette.foreground,
-      primaryBorderColor: palette.border,
-      lineColor: palette.muted,
-      textColor: palette.foreground,
-      titleColor: palette.foreground,
-      edgeLabelBackground: palette.background,
       pieStrokeColor: palette.background,
       pieOuterStrokeColor: palette.border,
       ...Object.fromEntries(hues.map((color, index) => [`pie${index + 1}`, color])),
@@ -164,25 +155,31 @@ function diffConfig(palette: MermaidPalette): MermaidConfig {
     ...BASE_CONFIG,
     theme: "base",
     themeVariables: {
-      darkMode: palette.dark,
-      fontFamily: FONT_FAMILY,
-      fontSize: `${FONT_SIZE}px`,
-      background: palette.background,
+      ...baseVariables(palette),
       primaryColor: palette.surface,
-      primaryTextColor: palette.foreground,
-      primaryBorderColor: palette.border,
       secondaryColor: palette.surface,
       tertiaryColor: palette.background,
       mainBkg: palette.surface,
       nodeBorder: palette.border,
       clusterBkg: palette.background,
       clusterBorder: palette.border,
-      lineColor: palette.muted,
-      textColor: palette.foreground,
-      titleColor: palette.foreground,
-      edgeLabelBackground: palette.background,
-      // Mermaid's default light drop shadow reads as a thick border on dark palettes.
-      dropShadow: "none",
     },
+  };
+}
+
+function baseVariables(palette: MermaidPalette) {
+  return {
+    darkMode: palette.dark,
+    fontFamily: FONT_FAMILY,
+    fontSize: `${FONT_SIZE}px`,
+    background: palette.background,
+    primaryTextColor: palette.foreground,
+    primaryBorderColor: palette.border,
+    lineColor: palette.muted,
+    textColor: palette.foreground,
+    titleColor: palette.foreground,
+    edgeLabelBackground: palette.background,
+    // Mermaid's default drop shadow is a light glow on dark palettes.
+    dropShadow: "none",
   };
 }

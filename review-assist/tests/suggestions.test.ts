@@ -22,6 +22,7 @@ function comment(startLine: number, lineNumber: number, suggestion: DraftComment
     body: "",
     context: { hunkHeader: "", targetLine: { oldLineNumber: null, newLineNumber: lineNumber, type: "add", content: "" }, lines: [] },
     suggestion,
+    excerpt: null,
     createdAt: "2026-10-23T00:00:00.000Z",
   };
 }

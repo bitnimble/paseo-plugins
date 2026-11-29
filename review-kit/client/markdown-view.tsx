@@ -1,4 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { openExternalUrl } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
@@ -10,6 +11,7 @@ import {
   Text,
   type TextStyle,
   View,
+  type ViewStyle,
 } from "react-native";
 import type { FileBlock } from "../shared/blocks";
 import { messageOf } from "../shared/errors";
@@ -36,14 +38,20 @@ import {
 import type { FileText } from "./file-text";
 import { MermaidDiagram } from "./mermaid-view";
 import { usePackedRpc } from "./packed";
-import { IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, tint } from "./palette";
+import { CODE_SURFACE, IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, tint } from "./palette";
 import { type SyntaxPalette, coloredTokens, useSyntaxPalette } from "./syntax-colors";
-import { hasMouse } from "./web";
+import { hasMouse, selectedTextIn } from "./web";
 
 const CONTEXT_BLOCKS = 2;
 const HEADING_SIZES = [24, 20, 17, 15, 14, 13];
 const LIST_INDENT = 22;
 const THIN_SPACE = String.fromCharCode(0x2009);
+const TEXT_LINE = 21;
+const CODE_LINE = 18;
+const CODE_PADDING = 6;
+const ENTRY_PADDING = 4;
+const HEADING_GAP = 4;
+const TABLE_CELL_PADDING = 4;
 
 type Row =
   | { readonly kind: "entry"; readonly entry: MarkdownEntry; readonly index: number }
@@ -51,9 +59,35 @@ type Row =
 
 type MarkdownStyles = ReturnType<typeof createStyles>;
 type CodeBlock = Extract<MarkdownBlock, { kind: "code" }>;
+type TableBlock = Extract<MarkdownBlock, { kind: "table" }>;
+type CodeLine = CodeBlock["lines"][number];
+type Span = NonNullable<MarkdownEntry["lines"]>;
 
 /** `diff` folds unchanged blocks away from the changes; `document` shows every block. */
 export type MarkdownView = "diff" | "document";
+
+/** What pressing a link does; null leaves it unpressable. */
+export type LinkOpener = (href: string) => (() => void) | null;
+
+export const openExternalLink: LinkOpener = (href) =>
+  /^https?:\/\//i.test(href) ? () => void openExternalUrl(href) : null;
+
+interface Gutter {
+  readonly mouse: boolean;
+  covered(span: Span): boolean;
+  compose(span: Span, extend: boolean): void;
+  /** A press on a line's "+" starts a range that hovering other lines stretches until `release`. */
+  grab(span: Span, extend: boolean, excerpt: string | null): void;
+  drag(span: Span): void;
+  release(): void;
+}
+
+interface Placement {
+  readonly byEntry: ReadonlyMap<number, Card[]>;
+  /** Cards under one line of a code block: by entry, then by the line's index in the block. */
+  readonly byRow: ReadonlyMap<number, ReadonlyMap<number, Card[]>>;
+  readonly unplaced: Card[];
+}
 
 export function MarkdownBody({
   block,
@@ -63,6 +97,7 @@ export function MarkdownBody({
   view,
   noteStyle,
   fallback,
+  linkOpener,
 }: {
   block: FileBlock;
   text: FileText;
@@ -71,6 +106,7 @@ export function MarkdownBody({
   view: MarkdownView;
   noteStyle: TextStyle;
   fallback: ReactNode;
+  linkOpener: LinkOpener;
 }) {
   // The file's previous text, standing in while its new one loads, doesn't match the new hunks.
   const current = text.status === "ready" && !text.previous ? text.text : null;
@@ -104,6 +140,7 @@ export function MarkdownBody({
       entries={shown.current.entries}
       comments={comments}
       view={view}
+      linkOpener={linkOpener}
     />
   );
 }
@@ -133,6 +170,7 @@ function MarkdownEntries({
   entries,
   comments,
   view,
+  linkOpener,
 }: {
   theme: PluginTheme;
   block: FileBlock;
@@ -140,26 +178,49 @@ function MarkdownEntries({
   entries: readonly MarkdownEntry[];
   comments: FileComments;
   view: MarkdownView;
+  linkOpener: LinkOpener;
 }) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const palette = useSyntaxPalette(theme);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const placement = useMemo(() => placeCards(fileCards(comments), entries, sides), [comments, entries, sides]);
+  const pinned = useMemo(() => new Set([...placement.byEntry.keys(), ...placement.byRow.keys()]), [placement]);
   const scope = draftScope(block.file, comments.draft, [sides.original.lines, sides.modified.lines]);
-  const covered = (entry: MarkdownEntry) =>
-    scope != null &&
-    entry.lines != null &&
-    sideLines(sides, entry.lines.side)
-      .slice(entry.lines.start, entry.lines.end + 1)
-      .some((line) => inScope(scope, line));
-  const compose = (entry: MarkdownEntry) => {
-    const at = entry.lines;
-    if (at == null) return null;
-    return (extend: boolean) => comments.compose(sideLines(sides, at.side), at.start, at.end, extend);
+  const grabbed = useRef<{ span: Span; excerpt: string | null } | null>(null);
+  const compose = (span: Span, extend: boolean, excerpt: string | null = null) =>
+    comments.compose(sideLines(sides, span.side), span.start, span.end, extend, excerpt);
+  const gutter: Gutter = {
+    mouse: hasMouse(),
+    covered: (span) =>
+      scope != null &&
+      sideLines(sides, span.side)
+        .slice(span.start, span.end + 1)
+        .some((line) => inScope(scope, line)),
+    compose,
+    grab: (span, extend, excerpt) => {
+      grabbed.current = extend ? null : { span, excerpt };
+      compose(span, extend, excerpt);
+    },
+    drag: (span) => {
+      const from = grabbed.current;
+      if (from == null || from.span.side !== span.side) return;
+      if (from.span.start === span.start && from.span.end === span.end) {
+        compose(span, false, from.excerpt);
+        return;
+      }
+      const start = Math.min(from.span.start, span.start);
+      compose({ side: span.side, start, end: Math.max(from.span.end, span.end) }, false);
+    },
+    release: () => {
+      grabbed.current = null;
+    },
   };
+  const slot = (card: Card) => (
+    <CommentSlot key={cardKey(card)} theme={theme} file={block.file} card={card} comments={comments} />
+  );
   return (
     <View style={styles.document}>
-      {rowsOf(entries, view === "diff" ? expanded : null, placement.byEntry).map((row) =>
+      {rowsOf(entries, view === "diff" ? expanded : null, pinned).map((row) =>
         row.kind === "entry" ? (
           <Fragment key={row.index}>
             <EntryView
@@ -167,12 +228,12 @@ function MarkdownEntries({
               styles={styles}
               palette={palette}
               entry={row.entry}
-              covered={covered(row.entry)}
-              onCompose={compose(row.entry)}
+              gutter={gutter}
+              linkOpener={linkOpener}
+              rowCards={placement.byRow.get(row.index) ?? null}
+              slot={slot}
             />
-            {(placement.byEntry.get(row.index) ?? []).map((card) => (
-              <CommentSlot key={cardKey(card)} theme={theme} file={block.file} card={card} comments={comments} />
-            ))}
+            {(placement.byEntry.get(row.index) ?? []).map(slot)}
           </Fragment>
         ) : (
           <Pressable
@@ -197,27 +258,53 @@ function sideLines(sides: BlockSides, side: "old" | "new"): readonly SideLine[] 
   return side === "new" ? sides.modified.lines : sides.original.lines;
 }
 
-/** Each card under the block holding its line, or the nearest block above it. */
-function placeCards(
-  cards: readonly Card[],
-  entries: readonly MarkdownEntry[],
-  sides: BlockSides,
-): { byEntry: ReadonlyMap<number, Card[]>; unplaced: Card[] } {
+/** A code block's lines or a table's rows, each commented on alone; null for a block commented on whole. */
+function rowSpans(entry: MarkdownEntry): (Span | null)[] | null {
+  const { block } = entry;
+  const rows = block.kind === "table" ? block.rows : block.kind === "code" && !isMermaid(block) ? block.lines : null;
+  return (
+    rows?.map(({ change, line }) => {
+      if (line == null) return null;
+      const side = entry.lines?.side === "old" || change === "removed" ? "old" : "new";
+      return { side, start: line, end: line };
+    }) ?? null
+  );
+}
+
+function isMermaid(block: CodeBlock): boolean {
+  return block.language?.toLowerCase() === "mermaid";
+}
+
+/** Each card under the code line, table row or block holding its line, or the nearest block above it. */
+function placeCards(cards: readonly Card[], entries: readonly MarkdownEntry[], sides: BlockSides): Placement {
   const byEntry = new Map<number, Card[]>();
+  const byRow = new Map<number, Map<number, Card[]>>();
   const unplaced: Card[] = [];
+  const blockRows = entries.flatMap((entry, index) =>
+    (rowSpans(entry) ?? []).flatMap((span, row) => (span == null ? [] : [{ entry: index, row, span }])),
+  );
   const above = (line: number, side: "old" | "new") =>
     entries.findLastIndex((entry) => entry.lines?.side === side && entry.lines.start <= line);
   for (const card of cards) {
-    const index = entryFor(card);
+    const onNew = cardLine(card, sides.modified.lines);
+    const onOld = cardLine(card, sides.original.lines);
+    const row =
+      blockRows.find(({ span }) => span.side === "new" && span.start === onNew) ??
+      blockRows.find(({ span }) => span.side === "old" && span.start === onOld);
+    if (row != null) {
+      const rows = byRow.get(row.entry) ?? new Map<number, Card[]>();
+      rows.set(row.row, [...(rows.get(row.row) ?? []), card]);
+      byRow.set(row.entry, rows);
+      continue;
+    }
+    const index = entryFor(onNew, onOld);
     if (index < 0) unplaced.push(card);
     else byEntry.set(index, [...(byEntry.get(index) ?? []), card]);
   }
-  return { byEntry, unplaced };
+  return { byEntry, byRow, unplaced };
 
-  function entryFor(card: Card): number {
-    const onNew = cardLine(card, sides.modified.lines);
+  function entryFor(onNew: number, onOld: number): number {
     if (onNew >= 0) return above(onNew, "new");
-    const onOld = cardLine(card, sides.original.lines);
     if (onOld < 0) return -1;
     const removed = above(onOld, "old");
     if (removed >= 0 && (entries[removed].lines?.end ?? -1) >= onOld) return removed;
@@ -232,7 +319,7 @@ function placeCards(
 function rowsOf(
   entries: readonly MarkdownEntry[],
   expanded: ReadonlySet<number> | null,
-  pinned: ReadonlyMap<number, unknown>,
+  pinned: ReadonlySet<number>,
 ): Row[] {
   const rows: Row[] = [];
   const show = (from: number, to: number) => {
@@ -245,7 +332,7 @@ function rowsOf(
     while (same && end < entries.length && entries[end].change === "same") end++;
     const hideFrom = start === 0 ? 0 : start + CONTEXT_BLOCKS;
     const hideTo = end === entries.length ? end : end - CONTEXT_BLOCKS;
-    const isPinned = [...pinned.keys()].some((index) => index >= hideFrom && index < hideTo);
+    const isPinned = [...pinned].some((index) => index >= hideFrom && index < hideTo);
     if (expanded == null || !same || hideTo - hideFrom < 2 || expanded.has(start) || isPinned) {
       show(start, end);
     } else {
@@ -263,24 +350,22 @@ function EntryView({
   styles,
   palette,
   entry,
-  covered,
-  onCompose,
+  gutter,
+  linkOpener,
+  rowCards,
+  slot,
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
   palette: SyntaxPalette | null;
   entry: MarkdownEntry;
-  covered: boolean;
-  /** Null for a block whose lines weren't found, which has nowhere to anchor a comment. */
-  onCompose: ((extend: boolean) => void) | null;
+  gutter: Gutter;
+  linkOpener: LinkOpener;
+  rowCards: ReadonlyMap<number, Card[]> | null;
+  slot(card: Card): ReactNode;
 }) {
   const { colors } = theme;
-  const { change, quote, list, block } = entry;
-  const [blockHovered, setBlockHovered] = useState(false);
-  const [buttonHovered, setButtonHovered] = useState(false);
-  const [buttonFocused, setButtonFocused] = useState(false);
-  const showAdd = blockHovered || buttonHovered || buttonFocused || covered;
-  const mouse = hasMouse();
+  const { change, block } = entry;
   const bar =
     change === "added"
       ? colors.statusSuccess
@@ -290,48 +375,176 @@ function EntryView({
           ? colors.statusWarning
           : "transparent";
   const fill = change === "added" || change === "removed" ? changeTint(theme, change, "block") : undefined;
+  const spans = rowSpans(entry);
+  const container = [styles.entry, { borderLeftColor: bar, backgroundColor: fill }];
+  if (spans == null || (block.kind !== "code" && block.kind !== "table")) {
+    return (
+      <View style={container}>
+        <CommentRow
+          theme={theme}
+          styles={styles}
+          span={entry.lines}
+          gutter={gutter}
+          firstLine={firstLine(block)}
+          style={styles.blockRow}
+        >
+          {framed(styles, entry, true, <BlockView theme={theme} styles={styles} palette={palette} block={block} linkOpener={linkOpener} />)}
+        </CommentRow>
+      </View>
+    );
+  }
+  const last = spans.length - 1;
+  const breaksAfter = (row: number) => row === last || (rowCards?.get(row)?.length ?? 0) > 0;
+  const rowView = (row: number, top: boolean, bottom: boolean): ReactNode =>
+    block.kind === "code" ? (
+      <View dataSet={CODE_SURFACE} style={[styles.codeRun, top && styles.codeTop, bottom && styles.codeBottom]}>
+        <CodeLineView theme={theme} styles={styles} palette={palette} line={block.lines[row]} />
+      </View>
+    ) : (
+      <View style={[styles.tableRun, top && styles.tableTop, bottom && styles.tableBottom]}>
+        <TableRowView theme={theme} styles={styles} block={block} row={block.rows[row]} top={top} linkOpener={linkOpener} />
+      </View>
+    );
+  return (
+    <View style={container}>
+      {spans.map((span, row) => {
+        const top = row === 0 || breaksAfter(row - 1);
+        return (
+          <Fragment key={row}>
+            <CommentRow
+              theme={theme}
+              styles={styles}
+              span={span}
+              gutter={gutter}
+              firstLine={
+                block.kind === "code"
+                  ? { offset: top ? CODE_PADDING : 0, height: CODE_LINE }
+                  : { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: TEXT_LINE }
+              }
+              style={[row === 0 && styles.firstRow, row === last && styles.lastRow]}
+            >
+              {framed(styles, entry, row === 0, rowView(row, top, breaksAfter(row)))}
+            </CommentRow>
+            {(rowCards?.get(row) ?? []).map(slot)}
+          </Fragment>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Where a block's first line sits, to centre the "+" on. */
+function firstLine(block: MarkdownBlock): { offset: number; height: number } {
+  switch (block.kind) {
+    case "heading":
+      return { offset: HEADING_GAP, height: headingLineHeight(headingSize(block.depth)) };
+    case "code":
+      return { offset: CODE_PADDING, height: CODE_LINE };
+    case "table":
+      return { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: TEXT_LINE };
+    case "text":
+    case "rule":
+      return { offset: 0, height: TEXT_LINE };
+  }
+}
+
+function headingSize(depth: number): number {
+  return HEADING_SIZES[Math.min(depth, HEADING_SIZES.length) - 1];
+}
+
+function headingLineHeight(fontSize: number): number {
+  return Math.round(fontSize * 1.35);
+}
+
+/** `content` inside its list item and quotes; only the `first` row of a block shows the item's marker. */
+function framed(styles: MarkdownStyles, entry: MarkdownEntry, first: boolean, content: ReactNode): ReactNode {
+  const { list, quote } = entry;
   let body = (
     <View style={[styles.item, { paddingLeft: list == null ? 0 : (list.depth - 1) * LIST_INDENT }]}>
-      {list == null ? null : <Text style={styles.marker}>{list.marker ?? ""}</Text>}
-      <View style={styles.fill}>
-        <BlockView theme={theme} styles={styles} palette={palette} block={block} />
-      </View>
+      {list == null ? null : <Text style={styles.marker}>{first ? (list.marker ?? "") : ""}</Text>}
+      <View style={styles.fill}>{content}</View>
     </View>
   );
   for (let level = 0; level < quote; level++) body = <View style={styles.quote}>{body}</View>;
-  const background = covered ? tint(colors.accent, IN_SCOPE_ALPHA.fill) : fill;
+  return body;
+}
+
+function CommentRow({
+  theme,
+  styles,
+  span,
+  gutter,
+  firstLine: { offset, height },
+  style,
+  children,
+}: {
+  theme: PluginTheme;
+  styles: MarkdownStyles;
+  /** Null for lines that weren't found, which have nowhere to anchor a comment. */
+  span: Span | null;
+  gutter: Gutter;
+  firstLine: { offset: number; height: number };
+  style: StyleProp<ViewStyle>;
+  children: ReactNode;
+}) {
+  const { colors } = theme;
+  const [rowHovered, setRowHovered] = useState(false);
+  const [buttonHovered, setButtonHovered] = useState(false);
+  const [buttonFocused, setButtonFocused] = useState(false);
+  const covered = span != null && gutter.covered(span);
+  const showAdd = rowHovered || buttonHovered || buttonFocused || covered;
+  const { mouse } = gutter;
+  const row = useRef<View>(null);
+  const selected = useRef<string | null>(null);
   return (
     <Pressable
-      disabled={onCompose == null}
+      ref={row}
+      disabled={span == null}
       focusable={!mouse}
-      onHoverIn={() => setBlockHovered(true)}
-      onHoverOut={() => setBlockHovered(false)}
-      onPress={mouse ? undefined : () => onCompose?.(false)}
-      onLongPress={mouse ? undefined : () => onCompose?.(true)}
+      onHoverIn={() => {
+        setRowHovered(true);
+        if (span != null) gutter.drag(span);
+      }}
+      onHoverOut={() => setRowHovered(false)}
+      onPress={mouse || span == null ? undefined : () => gutter.compose(span, false)}
+      onLongPress={mouse || span == null ? undefined : () => gutter.compose(span, true)}
       style={[
-        styles.entry,
-        { borderLeftColor: bar, backgroundColor: background },
+        styles.row,
+        covered && { backgroundColor: tint(colors.accent, IN_SCOPE_ALPHA.fill) },
         mouse && styles.plainCursor,
+        style,
       ]}
     >
-      <View style={styles.gutter}>
-        {mouse && onCompose != null ? (
+      <View style={[styles.gutter, { marginTop: offset, height }]}>
+        {mouse && span != null ? (
           // Kept mounted while hidden: rendered only on hover, it missed clicks.
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Comment on this block"
-            onHoverIn={() => setButtonHovered(true)}
-            onHoverOut={() => setButtonHovered(false)}
+            accessibilityLabel={
+              span.start === span.end
+                ? `Add a comment on line ${span.start + 1}`
+                : `Add a comment on lines ${span.start + 1}–${span.end + 1}`
+            }
+            onHoverIn={() => {
+              setButtonHovered(true);
+              // Read on the way to the button: pressing it can clear the selection first.
+              selected.current = selectedTextIn(row.current);
+            }}
+            onHoverOut={() => {
+              setButtonHovered(false);
+              selected.current = null;
+            }}
             onFocus={() => setButtonFocused(true)}
             onBlur={() => setButtonFocused(false)}
-            onPress={(event) => onCompose(widens(event))}
+            onPressIn={(event) => gutter.grab(span, widens(event), selected.current ?? selectedTextIn(row.current))}
+            onPressOut={gutter.release}
             style={[styles.add, { backgroundColor: colors.accent, opacity: showAdd ? 1 : 0 }]}
           >
             <Icon name="Plus" size={12} color={colors.accentForeground} />
           </Pressable>
         ) : null}
       </View>
-      <View style={styles.fill}>{body}</View>
+      <View style={styles.fill}>{children}</View>
     </Pressable>
   );
 }
@@ -359,23 +572,25 @@ function BlockView({
   styles,
   palette,
   block,
+  linkOpener,
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
   palette: SyntaxPalette | null;
   block: MarkdownBlock;
+  linkOpener: LinkOpener;
 }) {
   switch (block.kind) {
     case "heading": {
-      const fontSize = HEADING_SIZES[Math.min(block.depth, HEADING_SIZES.length) - 1];
-      const size = { fontSize, lineHeight: Math.round(fontSize * 1.35) };
-      return <Runs theme={theme} style={[styles.heading, size]} runs={block.runs} />;
+      const fontSize = headingSize(block.depth);
+      const size = { fontSize, lineHeight: headingLineHeight(fontSize) };
+      return <Runs theme={theme} style={[styles.heading, size]} runs={block.runs} linkOpener={linkOpener} />;
     }
     case "text":
-      return <Runs theme={theme} style={styles.text} runs={block.runs} />;
+      return <Runs theme={theme} style={styles.text} runs={block.runs} linkOpener={linkOpener} />;
     case "code": {
       const code = <CodeView theme={theme} styles={styles} palette={palette} block={block} />;
-      if (block.language?.toLowerCase() !== "mermaid") return code;
+      if (!isMermaid(block)) return code;
       const side = (dropped: "added" | "removed") =>
         block.lines.flatMap(({ text, change }) => (change === dropped ? [] : [text])).join("\n");
       return (
@@ -392,34 +607,63 @@ function BlockView({
     }
     case "table":
       return (
-        <View style={styles.table}>
-          {block.rows.map((row, rowIndex) => (
-            <View key={rowIndex} style={[styles.tableRow, { backgroundColor: changeTint(theme, row.change, "mark") }]}>
-              {row.cells.map((cell, cellIndex) => {
-                const column = block.columns[cellIndex];
-                const columnTint = changeTint(theme, column?.change ?? null, "block");
-                return (
-                  <View key={cellIndex} style={[styles.cell, { backgroundColor: columnTint }]}>
-                    <Runs
-                      theme={theme}
-                      style={[
-                        styles.text,
-                        row.header && styles.strong,
-                        { textAlign: column?.align ?? "left" },
-                        (row.change === "removed" || column?.change === "removed") && styles.struck,
-                      ]}
-                      runs={cell}
-                    />
-                  </View>
-                );
-              })}
-            </View>
+        <View style={[styles.tableRun, styles.tableTop, styles.tableBottom]}>
+          {block.rows.map((row, index) => (
+            <TableRowView
+              key={index}
+              theme={theme}
+              styles={styles}
+              block={block}
+              row={row}
+              top={index === 0}
+              linkOpener={linkOpener}
+            />
           ))}
         </View>
       );
     case "rule":
       return <View style={styles.rule} />;
   }
+}
+
+function TableRowView({
+  theme,
+  styles,
+  block,
+  row,
+  top,
+  linkOpener,
+}: {
+  theme: PluginTheme;
+  styles: MarkdownStyles;
+  block: TableBlock;
+  row: TableBlock["rows"][number];
+  /** The first row of its piece of the table, under the table's own top border. */
+  top: boolean;
+  linkOpener: LinkOpener;
+}) {
+  return (
+    <View style={[styles.tableRow, top && styles.tableRowTop, { backgroundColor: changeTint(theme, row.change, "mark") }]}>
+      {row.cells.map((cell, index) => {
+        const column = block.columns[index];
+        return (
+          <View key={index} style={[styles.cell, { backgroundColor: changeTint(theme, column?.change ?? null, "block") }]}>
+            <Runs
+              theme={theme}
+              style={[
+                styles.text,
+                row.header && styles.strong,
+                { textAlign: column?.align ?? "left" },
+                (row.change === "removed" || column?.change === "removed") && styles.struck,
+              ]}
+              runs={cell}
+              linkOpener={linkOpener}
+            />
+          </View>
+        );
+      })}
+    </View>
+  );
 }
 
 function CodeView({
@@ -434,28 +678,43 @@ function CodeView({
   block: CodeBlock;
 }) {
   return (
-    <View style={styles.code}>
+    <View dataSet={CODE_SURFACE} style={[styles.codeRun, styles.codeTop, styles.codeBottom]}>
       {block.lines.map((line, index) => (
-        <Text
-          key={index}
-          style={[
-            styles.codeLine,
-            { backgroundColor: changeTint(theme, line.change, "mark") },
-            line.change === "removed" && styles.struck,
-          ]}
-        >
-          {line.text === ""
-            ? " "
-            : line.tokens == null || palette == null
-              ? line.text
-              : coloredTokens(line.tokens, line.text, palette).map((token, at) => (
-                  <Text key={at} style={token.color == null ? undefined : { color: token.color }}>
-                    {token.text}
-                  </Text>
-                ))}
-        </Text>
+        <CodeLineView key={index} theme={theme} styles={styles} palette={palette} line={line} />
       ))}
     </View>
+  );
+}
+
+function CodeLineView({
+  theme,
+  styles,
+  palette,
+  line,
+}: {
+  theme: PluginTheme;
+  styles: MarkdownStyles;
+  palette: SyntaxPalette | null;
+  line: CodeLine;
+}) {
+  return (
+    <Text
+      style={[
+        styles.codeLine,
+        { backgroundColor: changeTint(theme, line.change, "mark") },
+        line.change === "removed" && styles.struck,
+      ]}
+    >
+      {line.text === ""
+        ? " "
+        : line.tokens == null || palette == null
+          ? line.text
+          : coloredTokens(line.tokens, line.text, palette).map((token, at) => (
+              <Text key={at} style={token.color == null ? undefined : { color: token.color }}>
+                {token.text}
+              </Text>
+            ))}
+    </Text>
   );
 }
 
@@ -463,34 +722,42 @@ function Runs({
   theme,
   style,
   runs,
+  linkOpener,
 }: {
   theme: PluginTheme;
   style: StyleProp<TextStyle>;
   runs: readonly MarkdownRun[];
+  linkOpener: LinkOpener;
 }) {
   const { colors } = theme;
   return (
     <Text style={style}>
       {runs.length === 0
         ? " "
-        : runs.map((run, index) => (
-            <Fragment key={index}>
-              {run.change === "added" && runs[index - 1]?.change === "removed" ? THIN_SPACE : null}
-              <Text
-                style={{
-                  fontWeight: run.strong ? "700" : undefined,
-                  fontStyle: run.em || run.image ? "italic" : undefined,
-                  fontFamily: run.code ? MONOSPACE : undefined,
-                  color: run.image ? colors.foregroundMuted : run.href != null ? colors.accent : undefined,
-                  textDecorationLine: run.strike || run.change === "removed" ? "line-through" : undefined,
-                  backgroundColor:
-                    changeTint(theme, run.change, "mark") ?? (run.code ? colors.surface2 : undefined),
-                }}
-              >
-                {run.image ? `(image: ${run.text})` : run.text}
-              </Text>
-            </Fragment>
-          ))}
+        : runs.map((run, index) => {
+            const open = run.href == null || run.image ? null : linkOpener(run.href);
+            return (
+              <Fragment key={index}>
+                {run.change === "added" && runs[index - 1]?.change === "removed" ? THIN_SPACE : null}
+                <Text
+                  accessibilityRole={open == null ? undefined : "link"}
+                  onPress={open ?? undefined}
+                  style={{
+                    fontWeight: run.strong ? "700" : undefined,
+                    fontStyle: run.em || run.image ? "italic" : undefined,
+                    fontFamily: run.code ? MONOSPACE : undefined,
+                    color: run.image ? colors.foregroundMuted : run.href != null ? colors.accent : undefined,
+                    textDecorationLine:
+                      run.strike || run.change === "removed" ? "line-through" : open != null ? "underline" : undefined,
+                    backgroundColor:
+                      changeTint(theme, run.change, "mark") ?? (run.code ? colors.surface2 : undefined),
+                  }}
+                >
+                  {run.image ? `(image: ${run.text})` : run.text}
+                </Text>
+              </Fragment>
+            );
+          })}
     </Text>
   );
 }
@@ -499,23 +766,43 @@ function createStyles(theme: PluginTheme) {
   const { colors } = theme;
   return StyleSheet.create({
     document: { paddingVertical: 8 },
-    entry: { flexDirection: "row", borderLeftWidth: 3, paddingRight: 16, paddingVertical: 4 },
+    entry: { borderLeftWidth: 3 },
+    row: { flexDirection: "row", paddingRight: 16 },
+    blockRow: { paddingVertical: ENTRY_PADDING },
+    firstRow: { paddingTop: ENTRY_PADDING },
+    lastRow: { paddingBottom: ENTRY_PADDING },
     plainCursor: { cursor: "auto" },
-    gutter: { width: 24, alignItems: "center", paddingTop: 2 },
+    gutter: { width: 24, alignItems: "center", justifyContent: "center", userSelect: "none" },
     add: { width: 16, height: 16, borderRadius: 4, alignItems: "center", justifyContent: "center" },
     item: { flexDirection: "row" },
-    marker: { width: LIST_INDENT, fontSize: 14, lineHeight: 21, color: colors.foregroundMuted },
+    marker: { width: LIST_INDENT, fontSize: 14, lineHeight: TEXT_LINE, color: colors.foregroundMuted },
     fill: { flex: 1, minWidth: 0 },
     quote: { borderLeftWidth: 3, borderLeftColor: colors.border, paddingLeft: 10 },
-    heading: { fontWeight: "600", color: colors.foreground, marginTop: 4 },
-    text: { fontSize: 14, lineHeight: 21, color: colors.foreground },
+    heading: { fontWeight: "600", color: colors.foreground, marginTop: HEADING_GAP },
+    text: { fontSize: 14, lineHeight: TEXT_LINE, color: colors.foreground },
     strong: { fontWeight: "700" },
     struck: { textDecorationLine: "line-through" },
-    code: { backgroundColor: colors.surface1, borderRadius: 6, paddingVertical: 6, overflow: "hidden" },
-    codeLine: { fontFamily: MONOSPACE, fontSize: 12, lineHeight: 18, paddingHorizontal: 10, color: colors.foreground },
-    table: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: 4, overflow: "hidden" },
+    codeRun: { backgroundColor: colors.surface1, overflow: "hidden" },
+    codeTop: { borderTopLeftRadius: 6, borderTopRightRadius: 6, paddingTop: CODE_PADDING },
+    codeBottom: { borderBottomLeftRadius: 6, borderBottomRightRadius: 6, paddingBottom: CODE_PADDING },
+    codeLine: {
+      fontFamily: MONOSPACE,
+      fontSize: 12,
+      lineHeight: CODE_LINE,
+      paddingHorizontal: 10,
+      color: colors.foreground,
+    },
+    tableRun: {
+      borderLeftWidth: StyleSheet.hairlineWidth,
+      borderRightWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      overflow: "hidden",
+    },
+    tableTop: { borderTopWidth: StyleSheet.hairlineWidth, borderTopLeftRadius: 4, borderTopRightRadius: 4 },
+    tableBottom: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomLeftRadius: 4, borderBottomRightRadius: 4 },
     tableRow: { flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-    cell: { flex: 1, minWidth: 0, paddingHorizontal: 8, paddingVertical: 4 },
+    tableRowTop: { borderTopWidth: 0 },
+    cell: { flex: 1, minWidth: 0, paddingHorizontal: 8, paddingVertical: TABLE_CELL_PADDING },
     rule: { height: 1, backgroundColor: colors.border, marginVertical: 10 },
     diagram: { gap: 6 },
     note: { fontSize: 12, lineHeight: 18, color: colors.foregroundMuted },

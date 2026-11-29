@@ -447,6 +447,14 @@ describe("MermaidRenderer", () => {
     });
   }
 
+  test("nodes drawn as written cast no shadow", async () => {
+    const source = "flowchart TD\n  A((Charting)) --> B{{Review}}\n  B --> C[Plea]\n  C -.->|again| A";
+    const outcome = await renderer.draw({ kind: "draw", source, format: "svg", palette });
+    assert.equal(outcome.status, "ready");
+    if (outcome.status !== "ready") return;
+    assert.doesNotMatch(svgOf(outcome.uri), /filter:\s*drop-shadow/);
+  });
+
   test("says why a diagram as written doesn't draw", async () => {
     const outcome = await renderer.draw({ kind: "draw", source: "flowchart LR\n  A -->", format: "svg", palette });
     assert.equal(outcome.status === "unavailable" && outcome.reason.split(":")[0], "The diagram doesn't parse");

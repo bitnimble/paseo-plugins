@@ -80,8 +80,7 @@ export async function sendReview(
       filePath: comment.filePath,
       side: comment.side,
       lineNumber: comment.lineNumber,
-      // The attachment anchors one line, so a range says which lines it covers.
-      body: comment.startLine === comment.lineNumber ? comment.body : `${rangeLabel(comment)}: ${comment.body}`,
+      body: anchoredBody(comment),
       context: comment.context,
     })),
   };
@@ -103,5 +102,18 @@ export async function sendReview(
 }
 
 function where(comment: DraftComment): string {
-  return `${comment.filePath} ${rangeDescription(comment).toLowerCase()}`;
+  const at = comment.excerpt == null ? "" : `, on ${quoted(comment.excerpt)}`;
+  return `${comment.filePath} ${rangeDescription(comment).toLowerCase()}${at}`;
+}
+
+/** The attachment anchors one line, so the body says which lines, and which text in them, it's about. */
+function anchoredBody(comment: DraftComment): string {
+  const range = comment.startLine === comment.lineNumber ? null : rangeLabel(comment);
+  const excerpt = comment.excerpt == null ? null : `on ${quoted(comment.excerpt)}`;
+  const anchor = [range, excerpt].filter((part) => part != null).join(", ");
+  return anchor === "" ? comment.body : `${anchor[0].toUpperCase()}${anchor.slice(1)}: ${comment.body}`;
+}
+
+function quoted(text: string): string {
+  return JSON.stringify(text.replace(/\s+/g, " "));
 }

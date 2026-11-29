@@ -3,11 +3,11 @@ import { Loading, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { type ScrollView as NativeScrollView, Text, View } from "react-native";
-import { FileLabel } from "../kit/client/controls";
+import { Button, FileLabel } from "../kit/client/controls";
 import { ErrorBoundary } from "../kit/client/error-boundary";
 import type { FileText } from "../kit/client/file-text";
 import { CentreAboveKeyboard, type Scroller, useCentreAboveKeyboard } from "../kit/client/keyboard";
-import { MarkdownBody } from "../kit/client/markdown-view";
+import { type LinkOpener, MarkdownBody, openExternalLink } from "../kit/client/markdown-view";
 import { Toolbar } from "../kit/client/menu";
 import { SendComments } from "../kit/client/send-comments";
 import { fileComments, useCommentDrafts } from "../kit/client/use-comment-drafts";
@@ -16,7 +16,8 @@ import { ScrollLock } from "../kit/client/zoomable-image";
 import type { FileBlock } from "../kit/shared/blocks";
 import { messageOf } from "../kit/shared/errors";
 import { UNCOMMITTED_MODE } from "../kit/shared/protocol";
-import { documentRpc } from "../shared/protocol";
+import { linkedDocument } from "../shared/links";
+import { documentRpc, readRpc } from "../shared/protocol";
 
 export function MarkdownReviewPanel(props: PluginFilePanelProps) {
   return (
@@ -27,14 +28,12 @@ export function MarkdownReviewPanel(props: PluginFilePanelProps) {
 }
 
 function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
+  const [trail, setTrail] = useState<readonly string[]>([]);
+  const shownPath = trail.at(-1) ?? file.path;
   const locate = useRpc(documentRpc);
-  const location = useQuery({ queryKey: ["document", file.path], queryFn: () => locate({ path: file.path }) });
+  const location = useQuery({ queryKey: ["document", shownPath], queryFn: () => locate({ path: shownPath }) });
   const document = location.data ?? null;
-  const fileText = useFileText(file);
-  const text = useMemo((): FileText => {
-    if (fileText.status === "ready") return { status: "ready", text: fileText.text, previous: false };
-    return fileText.status === "error" ? { status: "failed", error: fileText.error.message } : { status: "loading" };
-  }, [fileText]);
+  const text = useDocumentText(file, trail.at(-1) ?? null);
   const review = useReviewState(document?.root ?? null, UNCOMMITTED_MODE, () => {});
   const path = document?.path ?? file.name;
   const allComments = review.state.comments;
@@ -49,9 +48,24 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
     () => fileComments(path, path, comments, draft, actions),
     [path, comments, draft, actions],
   );
+  const follow = (next: readonly string[]) => {
+    actions.cancel();
+    offsets.current.set(shownPath, offset.current);
+    const nextPath = next.at(-1) ?? file.path;
+    // The new document's scroller starts at the top and reports nothing until scrolled.
+    offset.current = 0;
+    restore.current = offsets.current.get(nextPath) ?? null;
+    setTrail(next);
+  };
+  const linkOpener: LinkOpener = (href) => {
+    const linked = document == null ? null : linkedDocument(shownPath, document.root, href);
+    return linked == null ? openExternalLink(href) : () => follow([...trail, linked]);
+  };
   const frame = useRef<View>(null);
   const scroll = useRef<NativeScrollView>(null);
   const offset = useRef(0);
+  const offsets = useRef(new Map<string, number>());
+  const restore = useRef<number | null>(null);
   const scroller = useRef<Scroller>({
     offset: () => offset.current,
     scrollTo: (y, animated) => scroll.current?.scrollTo({ y, animated }),
@@ -66,26 +80,39 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
   if (document == null) return <Loading />;
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
-      <Toolbar theme={theme}>
-        <FileLabel theme={theme} path={document.path} />
-        {comments.length === 0 ? null : (
-          <SendComments
-            theme={theme}
-            workspaceId={workspaceId}
-            comments={comments}
-            submit={({ reviewer, message }) =>
-              review.submit({ baseRef: "", reviewer, message, commentIds: comments.map(({ id }) => id) })
-            }
-          />
-        )}
-      </Toolbar>
+      {comments.length === 0 && trail.length === 0 ? null : (
+        <Toolbar theme={theme}>
+          {trail.length === 0 ? null : (
+            <Button theme={theme} size="xs" variant="ghost" icon="ArrowLeft" label="Back" onPress={() => follow(trail.slice(0, -1))} />
+          )}
+          <FileLabel theme={theme} path={document.path} />
+          {comments.length === 0 ? null : (
+            <SendComments
+              theme={theme}
+              workspaceId={workspaceId}
+              comments={comments}
+              submit={({ reviewer, message }) =>
+                review.submit({ baseRef: "", reviewer, message, commentIds: comments.map(({ id }) => id) })
+              }
+            />
+          )}
+        </Toolbar>
+      )}
       <View ref={frame} style={{ flex: 1 }}>
         <ScrollView
+          key={shownPath}
           ref={scroll}
           style={{ flex: 1 }}
           scrollEnabled={!scrollLocked}
           onScroll={(event) => {
             offset.current = event.nativeEvent.contentOffset.y;
+          }}
+          onContentSizeChange={(_, height) => {
+            const target = restore.current;
+            if (target == null || height < target) return;
+            restore.current = null;
+            offset.current = target;
+            scroll.current?.scrollTo({ y: target, animated: false });
           }}
           scrollEventThrottle={16}
           contentContainerStyle={{ maxWidth: 900, width: "100%", alignSelf: "center", paddingBottom: keyboard.bottomInset }}
@@ -100,6 +127,7 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
                 view="document"
                 noteStyle={note}
                 fallback={null}
+                linkOpener={linkOpener}
               />
             </CentreAboveKeyboard.Provider>
           </ScrollLock.Provider>
@@ -107,6 +135,25 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
       </View>
     </View>
   );
+}
+
+/** The opened file's text, live, or that of the document a link led to. */
+function useDocumentText(file: PluginFilePanelProps["file"], linked: string | null): FileText {
+  const opened = useFileText(file);
+  const read = useRpc(readRpc);
+  const followed = useQuery({
+    queryKey: ["document-text", linked],
+    queryFn: () => read({ path: linked ?? "" }),
+    enabled: linked != null,
+  });
+  return useMemo((): FileText => {
+    if (linked == null) {
+      if (opened.status === "ready") return { status: "ready", text: opened.text, previous: false };
+      return opened.status === "error" ? { status: "failed", error: opened.error.message } : { status: "loading" };
+    }
+    if (followed.data != null) return { status: "ready", text: followed.data.text, previous: false };
+    return followed.error == null ? { status: "loading" } : { status: "failed", error: messageOf(followed.error) };
+  }, [linked, opened, followed.data, followed.error]);
 }
 
 function documentBlock(path: string): FileBlock {
