@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Fragment, type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type GestureResponderEvent,
   Pressable,
@@ -38,7 +38,7 @@ import {
 import type { FileText } from "./file-text";
 import { MermaidDiagram } from "./mermaid-view";
 import { usePackedRpc } from "./packed";
-import { type Cell, type Link, type MenuItem, type RowTouch, RowTouchContext, SELECTABLE_FIELDS, SelectableText, TouchMenu } from "./markdown-touch";
+import { type Anchor, type Cell, type Link, type MenuItem, type MenuSection, type RowTouch, RowTouchContext, SELECTABLE_FIELDS, SelectableText, TouchMenu } from "./markdown-touch";
 import { CODE_SURFACE, IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, tint } from "./palette";
 import { type SyntaxPalette, coloredTokens, useSyntaxPalette } from "./syntax-colors";
 import { hasMouse, selectedTextIn } from "./web";
@@ -84,14 +84,22 @@ interface Gutter {
   grab(span: Span, extend: boolean, excerpt: string | null): void;
   drag(span: Span): void;
   release(): void;
-  touch(row: string, span: Span | null): RowTouch;
+  touch(at: TouchedRow): RowTouch;
   /** What a tap or selection in `row` offers, if one is open there. */
-  menu(row: string): MenuItem[] | null;
+  menu(row: string): MenuSection[] | null;
+  closeMenu(): void;
 }
 
-type Touched =
-  | { readonly kind: "tap"; readonly row: string; readonly owner: string; readonly span: Span | null; readonly cell: Cell | null; readonly links: readonly Link[] }
-  | { readonly kind: "selection"; readonly row: string; readonly owner: string; readonly span: Span | null; readonly text: string };
+interface TouchedRow {
+  readonly row: string;
+  readonly span: Span | null;
+}
+
+type Touched = TouchedRow &
+  (
+    | { readonly kind: "tap"; readonly owner: string; readonly cell: Cell | null; readonly links: readonly Link[] }
+    | { readonly kind: "selection"; readonly owner: string; readonly text: string }
+  );
 
 interface Placement {
   readonly byEntry: ReadonlyMap<number, Card[]>;
@@ -227,24 +235,31 @@ function MarkdownEntries({
     }
     setTouched((current) => (current?.kind === "tap" && current.owner === target.owner ? null : { kind: "tap", ...target, links }));
   };
-  const menuItems = (open: Touched): MenuItem[] => {
+  const menuSections = (open: Touched): MenuSection[] => {
     const { span } = open;
     if (open.kind === "selection") {
-      return span == null ? [] : [{ label: "Comment on selection", detail: null, onPress: () => compose(span, false, open.text) }];
+      return span == null
+        ? []
+        : [{ title: "Actions", items: [{ label: "Comment on selection", detail: null, onPress: () => compose(span, false, open.text) }] }];
     }
-    const commentLabel = open.cell != null ? "Comment on this cell" : "Comment here";
-    return [
-      ...open.links.map(({ text, href }) => ({
-        label: text,
-        detail: href,
-        onPress: () => {
-          setTouched(null);
-          linkOpener(href)?.();
-        },
-      })),
-      ...(span == null ? [] : [{ label: commentLabel, detail: null, onPress: () => compose(span, false, null, open.cell) }]),
+    const links: MenuItem[] = open.links.map(({ text, href }) => ({
+      label: text,
+      detail: href,
+      onPress: () => {
+        setTouched(null);
+        linkOpener(href)?.();
+      },
+    }));
+    const actions: MenuItem[] = [
+      ...(span == null
+        ? []
+        : [{ label: open.cell != null ? "Comment on this cell" : "Comment here", detail: null, onPress: () => compose(span, false, null, open.cell) }]),
       ...(widenable(span) ? [{ label: "Widen comment to here", detail: null, onPress: () => compose(span, true) }] : []),
     ];
+    return [
+      { title: "Links", items: links },
+      { title: "Actions", items: actions },
+    ].filter(({ items }) => items.length > 0);
   };
   const gutter: Gutter = {
     mouse: hasMouse(),
@@ -254,13 +269,13 @@ function MarkdownEntries({
       const same = composed.span.side === span.side && composed.span.start === span.start && composed.span.end === span.end;
       return same && gutter.covered(span) ? composed.cell.index : null;
     },
-    touch: (row, span) => ({
-      tap: (owner, cell, links) => tap({ row, owner, span, cell, links }),
+    touch: (at) => ({
+      tap: (owner, cell, links) => tap({ ...at, owner, cell, links }),
       select: (owner, text) => {
         const previous = selected.current;
         if (text != null) {
           selected.current = { owner, text, dismissedAt: 0 };
-          setTouched({ kind: "selection", row, owner, span, text });
+          setTouched({ kind: "selection", ...at, owner, text });
           return;
         }
         if (previous?.owner !== owner || previous.text == null) return;
@@ -270,9 +285,10 @@ function MarkdownEntries({
     }),
     menu: (row) => {
       if (touched?.row !== row) return null;
-      const items = menuItems(touched);
-      return items.length === 0 ? null : items;
+      const sections = menuSections(touched);
+      return sections.length === 0 ? null : sections;
     },
+    closeMenu: () => setTouched(null),
     covered: (span) =>
       scope != null &&
       sideLines(sides, span.side)
@@ -602,8 +618,14 @@ function CommentRow({
   const row = useRef<View>(null);
   const selected = useRef<string | null>(null);
   const rowId = useId();
-  const touch = gutter.touch(rowId, span);
+  const touch = gutter.touch({ row: rowId, span });
   const menu = gutter.menu(rowId);
+  const menuOpen = menu != null;
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  useEffect(() => {
+    setAnchor(null);
+    if (menuOpen) row.current?.measureInWindow((x, y, _width, rowHeight) => setAnchor({ x, y, height: rowHeight }));
+  }, [menuOpen]);
   return (
     <Pressable
       ref={row}
@@ -654,7 +676,7 @@ function CommentRow({
       </View>
       <View style={styles.fill}>
         <RowTouchContext.Provider value={touch}>{children}</RowTouchContext.Provider>
-        {menu == null ? null : <TouchMenu theme={theme} items={menu} />}
+        {menu == null ? null : <TouchMenu theme={theme} sections={menu} anchor={anchor} onClose={gutter.closeMenu} />}
       </View>
     </Pressable>
   );

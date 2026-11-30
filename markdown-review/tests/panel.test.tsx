@@ -3,7 +3,7 @@ import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { beforeEach, expect, jest, test } from "@jest/globals";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { StyleSheet } from "react-native";
+import { Modal, StyleSheet } from "react-native";
 import { ZoomableImage } from "../kit/client/zoomable-image";
 import {
   type DraftComment,
@@ -201,6 +201,36 @@ test("on a touchscreen, selected text offers a comment on just that text, and re
   expect(mockChanges).toEqual([
     { kind: "comments", remove: [], save: [expect.objectContaining({ lineNumber: 3, excerpt: "Ship" })] },
   ]);
+});
+
+test("a tapped block's menu pops over the screen, its links under Links with where they go, and Actions after", async () => {
+  renderPanel();
+
+  fireEvent.press(await screen.findByText("Ship it."));
+
+  const popover = screen.UNSAFE_getByType(Modal);
+  expect(popover.findByProps({ children: "Links" })).toBeTruthy();
+  expect(screen.getByText("../next.md#top")).toBeTruthy();
+  expect(screen.getByText("https://x.test")).toBeTruthy();
+  const rendered = JSON.stringify(screen.toJSON());
+  expect(rendered.indexOf('"Links"')).toBeLessThan(rendered.indexOf('"Actions"'));
+  expect(rendered.indexOf('"https://x.test"')).toBeLessThan(rendered.indexOf('"Actions"'));
+
+  fireEvent.press(screen.getByLabelText("Close menu"));
+  expect(screen.UNSAFE_queryByType(Modal)).toBeNull();
+});
+
+test("a new comment's box takes focus once it's laid out, not before", async () => {
+  const { focus } = jest.requireActual<{ default: { focus: jest.Mock } }>("react-native/jest/MockNativeMethods").default;
+  renderPanel();
+
+  fireEvent.press(await screen.findByText("const"));
+  const box = screen.getByLabelText("Comment on line 6");
+  focus.mockClear();
+  fireEvent(box, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 64 } } });
+  fireEvent(box, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 80 } } });
+
+  expect(focus).toHaveBeenCalledTimes(1);
 });
 
 test("on a touchscreen, a selection reads across a block's styled runs", async () => {

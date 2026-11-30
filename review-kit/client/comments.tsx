@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   type NativeSyntheticEvent,
   type TextInput as NativeTextInput,
@@ -288,11 +288,17 @@ function CommentComposer({
     () => (card.current == null ? undefined : centre(card.current)),
     [centre, target.side, target.lineNumber],
   );
-  const input = useRef<NativeTextInput>(null);
+  const bodyFocus = useFocusOnceLaidOut(initialSuggestion == null);
+  const replacementFocus = useFocusOnceLaidOut(true);
+  const editingReplacement = useRef(false);
+  editingReplacement.current = suggestion != null;
+  const { refocus: refocusBody } = bodyFocus;
+  const { refocus: refocusReplacement } = replacementFocus;
   // Widening by tapping the document focuses what was tapped; writing carries on here.
-  useEffect(() => {
-    if (initialSuggestion == null) input.current?.focus();
-  }, [initialSuggestion, target.side, target.startLine, target.lineNumber]);
+  useEffect(
+    () => (editingReplacement.current ? refocusReplacement() : refocusBody()),
+    [refocusBody, refocusReplacement, target.side, target.startLine, target.lineNumber],
+  );
   return (
     <View ref={card} style={cardStyle(theme)}>
       <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>
@@ -301,9 +307,9 @@ function CommentComposer({
       </Text>
       <Excerpt theme={theme} excerpt={target.excerpt} />
       <TextInput
-        ref={input}
+        ref={bodyFocus.ref}
+        onLayout={bodyFocus.onLayout}
         accessibilityLabel={`Comment on ${rangeLabel(target).toLowerCase()}`}
-        autoFocus={initialSuggestion == null}
         multiline
         autoCorrect
         value={body}
@@ -320,8 +326,9 @@ function CommentComposer({
           </Text>
           <View dataSet={CODE_SURFACE}>
             <TextInput
+              ref={replacementFocus.ref}
+              onLayout={replacementFocus.onLayout}
               accessibilityLabel="Suggested replacement"
-              autoFocus
               multiline
               value={suggestion.replacement}
               onChangeText={setReplacement}
@@ -353,6 +360,29 @@ function CommentComposer({
       </View>
     </View>
   );
+}
+
+function useFocusOnceLaidOut(enabled: boolean): {
+  ref: (node: NativeTextInput | null) => void;
+  onLayout: () => void;
+  refocus: () => void;
+} {
+  const input = useRef<NativeTextInput | null>(null);
+  const awaitingLayout = useRef(false);
+  const ref = useCallback((node: NativeTextInput | null) => {
+    input.current = node;
+    awaitingLayout.current = node != null;
+  }, []);
+  // Not autoFocus: focused before it's laid out, an input sends Android's ScrollView to the top.
+  const onLayout = (): void => {
+    if (!awaitingLayout.current) return;
+    awaitingLayout.current = false;
+    if (enabled) input.current?.focus();
+  };
+  const refocus = useCallback(() => {
+    if (enabled && !awaitingLayout.current) input.current?.focus();
+  }, [enabled]);
+  return { ref, onLayout, refocus };
 }
 
 const suggestionCode = { fontFamily: MONOSPACE, fontSize: 12, lineHeight: 18 } as const;
