@@ -14,8 +14,10 @@ toolbar to return; web links open in the browser.
 Hover a block, or a line of a code block or row of a table, and press **+** to comment on the lines
 it is written on. Drag the **+** over the blocks below or above, or shift-click another **+**, to
 widen the comment to them; select text first to comment on just that text. On a touchscreen, tap a
-block and long-press another. Ctrl+Enter, or Cmd+Enter on a Mac, saves the comment you are writing.
-The view follows the file as it changes on disk.
+block to comment on it, or a table cell to comment on that cell; a block with links lists them
+first, to follow one or comment. Long-press to select text, then **Comment on selection**. With a
+comment open, tapping another block offers to widen it there. Ctrl+Enter, or Cmd+Enter on a Mac,
+saves the comment you are writing. The view follows the file as it changes on disk.
 
 Comments are drafts kept on the daemon until you send them. **N comments** in the toolbar sends this
 document's comments to an agent in the workspace, with an optional message, as the same review

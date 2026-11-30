@@ -109,8 +109,10 @@ with a changed flowchart or class diagram's changes painted over it. Web links o
 Comments work in the visual view too: hover a block, or a line of a code block or row of a table,
 and press **+** to comment on the lines it is written on. Drag the **+** over the blocks below or
 above, or shift-click another **+**, to widen the comment to them; select text first to comment on
-just that text. On a touchscreen, tap a block and long-press another. A removed block's comment is
-on the old file's lines.
+just that text. On a touchscreen, tap a block to comment on it, or a table cell to comment on that
+cell; a block with links lists them first, to follow one or comment. Long-press to select text,
+then **Comment on selection**. With a comment open, tapping another block offers to widen it there.
+A removed block's comment is on the old file's lines.
 
 Files over 800 changed lines start collapsed. The review scrolls as one document with one
 scrollbar; in Monaco a long file scrolls up until it fills the pane, holds there while its lines

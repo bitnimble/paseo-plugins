@@ -104,6 +104,8 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
           ref={scroll}
           style={{ flex: 1 }}
           scrollEnabled={!scrollLocked}
+          // Android treats the focused, keyboardless text fields as typing, and would eat the next tap to dismiss them.
+          keyboardShouldPersistTaps="handled"
           onScroll={(event) => {
             offset.current = event.nativeEvent.contentOffset.y;
           }}

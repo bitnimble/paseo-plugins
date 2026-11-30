@@ -1,7 +1,13 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useContext, useEffect, useRef, useState } from "react";
-import { type NativeSyntheticEvent, Text, type TextInputKeyPressEventData, View } from "react-native";
+import {
+  type NativeSyntheticEvent,
+  type TextInput as NativeTextInput,
+  Text,
+  type TextInputKeyPressEventData,
+  View,
+} from "react-native";
 import { type FileBlock, isWholeFile } from "../shared/blocks";
 import { type CommentTarget, commentLine, commentTarget, rangeDescription, rangeLabel, suggestible } from "../shared/comments";
 import type { DiffFile } from "../shared/diff";
@@ -139,11 +145,14 @@ export function CommentSlot({
   file,
   card,
   comments,
+  widenHint = "Long-press another line number to extend",
 }: {
   theme: PluginTheme;
   file: DiffFile;
   card: Card;
   comments: FileComments;
+  /** How a touchscreen widens a new comment. */
+  widenHint?: string;
 }) {
   if (card.kind === "saved") {
     const { comment } = card;
@@ -164,7 +173,7 @@ export function CommentSlot({
       target={target}
       initialBody={card.kind === "edit" ? card.comment.body : ""}
       initialSuggestion={card.kind === "edit" ? card.comment.suggestion : null}
-      extendable={card.kind === "new"}
+      widenHint={card.kind === "new" ? widenHint : null}
       onCancel={comments.cancel}
       onSubmit={(body, suggestion) => comments.submit(target, body, suggestion)}
     />
@@ -240,7 +249,7 @@ function CommentComposer({
   target,
   initialBody,
   initialSuggestion,
-  extendable,
+  widenHint,
   onCancel,
   onSubmit,
 }: {
@@ -248,7 +257,8 @@ function CommentComposer({
   target: CommentTarget;
   initialBody: string;
   initialSuggestion: Suggestion | null;
-  extendable: boolean;
+  /** Null for a comment that can't be widened. */
+  widenHint: string | null;
   onCancel(): void;
   onSubmit(body: string, suggestion: Suggestion | null): void;
 }) {
@@ -278,14 +288,20 @@ function CommentComposer({
     () => (card.current == null ? undefined : centre(card.current)),
     [centre, target.side, target.lineNumber],
   );
+  const input = useRef<NativeTextInput>(null);
+  // Widening by tapping the document focuses what was tapped; writing carries on here.
+  useEffect(() => {
+    if (initialSuggestion == null) input.current?.focus();
+  }, [initialSuggestion, target.side, target.startLine, target.lineNumber]);
   return (
     <View ref={card} style={cardStyle(theme)}>
       <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>
         {rangeDescription(target)}
-        {extendable && !hasMouse() ? " · Long-press another line number to extend" : ""}
+        {widenHint != null && !hasMouse() ? ` · ${widenHint}` : ""}
       </Text>
       <Excerpt theme={theme} excerpt={target.excerpt} />
       <TextInput
+        ref={input}
         accessibilityLabel={`Comment on ${rangeLabel(target).toLowerCase()}`}
         autoFocus={initialSuggestion == null}
         multiline

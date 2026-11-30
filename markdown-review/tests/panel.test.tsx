@@ -25,6 +25,7 @@ const mockReads: string[] = [];
 const mockOpened: string[] = [];
 const mockMouse = { current: false };
 const mockSelection: { current: string | null } = { current: null };
+const mockEntries: { current: MarkdownEntry[] | null } = { current: null };
 const mockHandlers: Record<string, (input: never) => Promise<unknown>> = {
   "markdown-review.document": async ({ path }: { path: string }) => ({
     root: "/repo",
@@ -34,7 +35,7 @@ const mockHandlers: Record<string, (input: never) => Promise<unknown>> = {
     mockReads.push(path);
     return { text: DOCUMENT };
   },
-  "review.markdown": async () => ({ status: "ready", entries: ENTRIES }),
+  "review.markdown": async () => ({ status: "ready", entries: mockEntries.current ?? ENTRIES }),
   "review.state": async () => mockState.current,
   "review.palette": async () => ({ colors: { keyword: "#c678dd" } }),
   "review.mermaid.draw": async () => ({ status: "ready", uri: "data:image/png;base64,", width: 40, height: 20, truncated: false }),
@@ -122,6 +123,7 @@ beforeEach(() => {
   mockOpened.length = 0;
   mockMouse.current = false;
   mockSelection.current = null;
+  mockEntries.current = null;
 });
 
 function renderPanel(): void {
@@ -149,6 +151,7 @@ test("a comment on a block of an unchanged document is saved against the documen
   renderPanel();
 
   fireEvent.press(await screen.findByText("Ship it."));
+  fireEvent.press(screen.getByLabelText("Comment here"));
   expect(screen.queryByText(/unchanged block/)).toBeNull();
   expect(screen.queryByText(/plan\.md/)).toBeNull();
   fireEvent.changeText(screen.getByLabelText("Comment on line 3"), "Say when.");
@@ -165,7 +168,7 @@ test("a comment on a block of an unchanged document is saved against the documen
   ]);
 });
 
-test("a code line and a table row each take a comment of their own", async () => {
+test("tapping a code line comments on it, and tapping a table cell on that cell alone", async () => {
   renderPanel();
 
   fireEvent.press(await screen.findByText("const"));
@@ -179,8 +182,115 @@ test("a code line and a table row each take a comment of their own", async () =>
   expect(await screen.findByText("2 comments")).toBeTruthy();
   expect(mockChanges.flatMap((change) => (change.kind === "comments" ? change.save : []))).toEqual([
     expect.objectContaining({ startLine: 6, lineNumber: 6, body: "Name it.", excerpt: null }),
-    expect.objectContaining({ startLine: 15, lineNumber: 15, body: "Fill it.", excerpt: null }),
+    expect.objectContaining({ startLine: 15, lineNumber: 15, body: "Fill it.", excerpt: "cell" }),
   ]);
+});
+
+test("on a touchscreen, selected text offers a comment on just that text, and releasing the long-press isn't a tap", async () => {
+  renderPanel();
+
+  const text = await screen.findByText("Ship it.");
+  fireEvent(text, "selectionChange", { nativeEvent: { selection: { start: 0, end: 4 } } });
+  fireEvent.press(text);
+  expect(screen.queryByLabelText("Comment here")).toBeNull();
+  fireEvent.press(screen.getByLabelText("Comment on selection"));
+  fireEvent.changeText(screen.getByLabelText("Comment on line 3"), "Ship what?");
+  fireEvent.press(screen.getByText("Add comment"));
+
+  expect(await screen.findByText("1 comment")).toBeTruthy();
+  expect(mockChanges).toEqual([
+    { kind: "comments", remove: [], save: [expect.objectContaining({ lineNumber: 3, excerpt: "Ship" })] },
+  ]);
+});
+
+test("on a touchscreen, a selection reads across a block's styled runs", async () => {
+  renderPanel();
+
+  fireEvent(await screen.findByText("Ship it."), "selectionChange", { nativeEvent: { selection: { start: 5, end: 10 } } });
+  fireEvent.press(screen.getByLabelText("Comment on selection"));
+
+  expect(screen.getByText("it.Ne")).toBeTruthy();
+});
+
+test("on a touchscreen, the tap that dismisses a selection does nothing, and a tap after it acts", async () => {
+  const now = jest.spyOn(Date, "now").mockReturnValue(1_000);
+  renderPanel();
+
+  const text = await screen.findByText("Ship it.");
+  fireEvent(text, "selectionChange", { nativeEvent: { selection: { start: 0, end: 4 } } });
+  fireEvent(text, "selectionChange", { nativeEvent: { selection: { start: 2, end: 2 } } });
+  fireEvent.press(text);
+  expect(screen.queryByLabelText("Comment here")).toBeNull();
+  expect(screen.queryByLabelText("Comment on selection")).toBeNull();
+
+  now.mockReturnValue(5_000);
+  fireEvent.press(text);
+  expect(screen.getByLabelText("Comment here")).toBeTruthy();
+  now.mockRestore();
+});
+
+test("on a touchscreen, tapping a block again closes its menu, and tapping another block replaces it", async () => {
+  renderPanel();
+
+  const text = await screen.findByText("Ship it.");
+  fireEvent.press(text);
+  fireEvent.press(text);
+  expect(screen.queryByLabelText("Site")).toBeNull();
+
+  fireEvent.press(text);
+  fireEvent.press(screen.getByText("const"));
+  expect(screen.queryByLabelText("Site")).toBeNull();
+  expect(screen.getByLabelText("Comment on line 6")).toBeTruthy();
+});
+
+test("on a touchscreen, tapping another block while a comment is open offers to widen it there", async () => {
+  renderPanel();
+
+  fireEvent.press(await screen.findByText("const"));
+  fireEvent.press(screen.getByText("Ship it."));
+  fireEvent.press(screen.getByLabelText("Widen comment to here"));
+  fireEvent.changeText(screen.getByLabelText("Comment on lines 3–6"), "All of it.");
+  fireEvent.press(screen.getByText("Add comment"));
+
+  expect(await screen.findByText("1 comment")).toBeTruthy();
+  expect(mockChanges).toEqual([
+    { kind: "comments", remove: [], save: [expect.objectContaining({ startLine: 3, lineNumber: 6, excerpt: null })] },
+  ]);
+});
+
+test("on a touchscreen, of two cells alike only the tapped one is marked", async () => {
+  mockEntries.current = [
+    entry(
+      {
+        kind: "table",
+        columns: [
+          { align: null, change: null },
+          { align: null, change: null },
+        ],
+        rows: [{ header: false, cells: [[run("Yes")], [run("Yes")]], change: null, line: 12 }],
+      },
+      12,
+    ),
+  ];
+  renderPanel();
+
+  const [, second] = await screen.findAllByText("Yes");
+  fireEvent.press(second);
+
+  expect(cellFills("Yes").slice(0, 2)).toEqual([undefined, expect.stringMatching(/^rgba\(51, 102, 255/)]);
+});
+
+test("on a touchscreen, a cell tapped while a comment is open offers a comment on just that cell, which alone is marked", async () => {
+  renderPanel();
+
+  fireEvent.press(await screen.findByText("const"));
+  fireEvent.press(screen.getByText("cell"));
+  expect(screen.getByLabelText("Widen comment to here")).toBeTruthy();
+  fireEvent.press(screen.getByLabelText("Comment on this cell"));
+
+  expect(screen.getByLabelText("Comment on line 15")).toBeTruthy();
+  expect(cellFill("cell")).toEqual(expect.stringMatching(/^rgba\(51, 102, 255/));
+  expect(cellFill("Col")).toBeUndefined();
 });
 
 test("a comment on a code line or table row shows right under it", async () => {
@@ -241,16 +351,21 @@ test("with a mouse, text selected in a block becomes what its comment is about",
   ]);
 });
 
-test("a link to another markdown document opens it in place, Back retraces each step, and web links open outside", async () => {
+test("tapping a block lists its links; a markdown one opens in place, Back retraces each step, and a web one opens outside", async () => {
   renderPanel();
+  const follow = async (link: string) => {
+    fireEvent.press(await screen.findByText("Ship it."));
+    fireEvent.press(screen.getByLabelText(link));
+  };
 
-  fireEvent.press(await screen.findByText("Site"));
+  await follow("Site");
   expect(mockOpened).toEqual(["https://x.test"]);
   expect(screen.queryByLabelText("Back")).toBeNull();
+  expect(screen.queryByLabelText("Site")).toBeNull();
 
-  fireEvent.press(screen.getByText("Next"));
+  await follow("Next");
   await screen.findByLabelText("Back");
-  fireEvent.press(await screen.findByText("Next"));
+  await follow("Next");
   await waitFor(() => expect(mockReads).toEqual(["/repo/next.md", "/next.md"]));
 
   fireEvent.press(await screen.findByLabelText("Back"));
@@ -265,6 +380,24 @@ function entry(block: MarkdownEntry["block"], line: number): MarkdownEntry {
 
 function run(text: string): MarkdownRun {
   return { text, strong: false, em: false, code: false, strike: false, href: null, image: false, change: null };
+}
+
+/** The fill of the table cell holding `text`, its first appearance. */
+function cellFill(text: string): unknown {
+  return cellFills(text)[0];
+}
+
+/** The fills of the table cells holding `text`, in order; null where it's outside a cell. */
+function cellFills(text: string): unknown[] {
+  return screen.getAllByText(text).map((found) => {
+    let node: typeof found | null = found;
+    while (node != null) {
+      const style = StyleSheet.flatten(node.props.style);
+      if (node.type === "View" && style?.paddingHorizontal === 8) return style.backgroundColor;
+      node = node.parent;
+    }
+    return null;
+  });
 }
 
 function saved(lineNumber: number, body: string): DraftComment {

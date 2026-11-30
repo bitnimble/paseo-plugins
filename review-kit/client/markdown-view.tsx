@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import {
   type GestureResponderEvent,
   Pressable,
@@ -38,6 +38,7 @@ import {
 import type { FileText } from "./file-text";
 import { MermaidDiagram } from "./mermaid-view";
 import { usePackedRpc } from "./packed";
+import { type Cell, type Link, type MenuItem, type RowTouch, RowTouchContext, SELECTABLE_FIELDS, SelectableText, TouchMenu } from "./markdown-touch";
 import { CODE_SURFACE, IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, tint } from "./palette";
 import { type SyntaxPalette, coloredTokens, useSyntaxPalette } from "./syntax-colors";
 import { hasMouse, selectedTextIn } from "./web";
@@ -52,6 +53,7 @@ const CODE_PADDING = 6;
 const ENTRY_PADDING = 4;
 const HEADING_GAP = 4;
 const TABLE_CELL_PADDING = 4;
+const TAP_AFTER_SELECTION_MS = 400;
 
 type Row =
   | { readonly kind: "entry"; readonly entry: MarkdownEntry; readonly index: number }
@@ -74,13 +76,22 @@ export const openExternalLink: LinkOpener = (href) =>
 
 interface Gutter {
   readonly mouse: boolean;
+  /** The cell of `span`'s table row the open comment was started on by tapping it. */
+  markedCell(span: Span): number | null;
   covered(span: Span): boolean;
   compose(span: Span, extend: boolean): void;
   /** A press on a line's "+" starts a range that hovering other lines stretches until `release`. */
   grab(span: Span, extend: boolean, excerpt: string | null): void;
   drag(span: Span): void;
   release(): void;
+  touch(row: string, span: Span | null): RowTouch;
+  /** What a tap or selection in `row` offers, if one is open there. */
+  menu(row: string): MenuItem[] | null;
 }
+
+type Touched =
+  | { readonly kind: "tap"; readonly row: string; readonly owner: string; readonly span: Span | null; readonly cell: Cell | null; readonly links: readonly Link[] }
+  | { readonly kind: "selection"; readonly row: string; readonly owner: string; readonly span: Span | null; readonly text: string };
 
 interface Placement {
   readonly byEntry: ReadonlyMap<number, Card[]>;
@@ -187,10 +198,81 @@ function MarkdownEntries({
   const pinned = useMemo(() => new Set([...placement.byEntry.keys(), ...placement.byRow.keys()]), [placement]);
   const scope = draftScope(block.file, comments.draft, [sides.original.lines, sides.modified.lines]);
   const grabbed = useRef<{ span: Span; excerpt: string | null } | null>(null);
-  const compose = (span: Span, extend: boolean, excerpt: string | null = null) =>
-    comments.compose(sideLines(sides, span.side), span.start, span.end, extend, excerpt);
+  const [touched, setTouched] = useState<Touched | null>(null);
+  const selected = useRef<{ owner: string; text: string | null; dismissedAt: number } | null>(null);
+  const [cellComposed, setCellComposed] = useState<{ span: Span; cell: Cell } | null>(null);
+  const compose = (span: Span, extend: boolean, excerpt: string | null = null, cell: Cell | null = null) => {
+    setTouched(null);
+    selected.current = null;
+    setCellComposed(cell == null ? null : { span, cell });
+    comments.compose(sideLines(sides, span.side), span.start, span.end, extend, cell?.text ?? excerpt);
+  };
+  const { draft } = comments;
+  const widenable = (span: Span | null): span is Span =>
+    span != null &&
+    draft?.kind === "new" &&
+    draft.lines === sideLines(sides, span.side) &&
+    !(draft.start <= span.start && draft.end >= span.end);
+  const tap = (target: Omit<Extract<Touched, { kind: "tap" }>, "kind">) => {
+    const selection = selected.current;
+    // Releasing a long-press that selected text, or a tap that dismissed a selection, is no tap.
+    if (selection?.owner === target.owner && (selection.text != null || Date.now() - selection.dismissedAt < TAP_AFTER_SELECTION_MS)) {
+      return;
+    }
+    const links = target.links.filter(({ href }) => linkOpener(href) != null);
+    if (links.length === 0 && !widenable(target.span)) {
+      setTouched(null);
+      if (target.span != null) compose(target.span, false, null, target.cell);
+      return;
+    }
+    setTouched((current) => (current?.kind === "tap" && current.owner === target.owner ? null : { kind: "tap", ...target, links }));
+  };
+  const menuItems = (open: Touched): MenuItem[] => {
+    const { span } = open;
+    if (open.kind === "selection") {
+      return span == null ? [] : [{ label: "Comment on selection", detail: null, onPress: () => compose(span, false, open.text) }];
+    }
+    const commentLabel = open.cell != null ? "Comment on this cell" : "Comment here";
+    return [
+      ...open.links.map(({ text, href }) => ({
+        label: text,
+        detail: href,
+        onPress: () => {
+          setTouched(null);
+          linkOpener(href)?.();
+        },
+      })),
+      ...(span == null ? [] : [{ label: commentLabel, detail: null, onPress: () => compose(span, false, null, open.cell) }]),
+      ...(widenable(span) ? [{ label: "Widen comment to here", detail: null, onPress: () => compose(span, true) }] : []),
+    ];
+  };
   const gutter: Gutter = {
     mouse: hasMouse(),
+    markedCell: (span) => {
+      const composed = cellComposed;
+      if (composed == null || scope?.excerpt !== composed.cell.text) return null;
+      const same = composed.span.side === span.side && composed.span.start === span.start && composed.span.end === span.end;
+      return same && gutter.covered(span) ? composed.cell.index : null;
+    },
+    touch: (row, span) => ({
+      tap: (owner, cell, links) => tap({ row, owner, span, cell, links }),
+      select: (owner, text) => {
+        const previous = selected.current;
+        if (text != null) {
+          selected.current = { owner, text, dismissedAt: 0 };
+          setTouched({ kind: "selection", row, owner, span, text });
+          return;
+        }
+        if (previous?.owner !== owner || previous.text == null) return;
+        selected.current = { owner, text: null, dismissedAt: Date.now() };
+        setTouched((current) => (current?.kind === "selection" && current.owner === owner ? null : current));
+      },
+    }),
+    menu: (row) => {
+      if (touched?.row !== row) return null;
+      const items = menuItems(touched);
+      return items.length === 0 ? null : items;
+    },
     covered: (span) =>
       scope != null &&
       sideLines(sides, span.side)
@@ -216,7 +298,14 @@ function MarkdownEntries({
     },
   };
   const slot = (card: Card) => (
-    <CommentSlot key={cardKey(card)} theme={theme} file={block.file} card={card} comments={comments} />
+    <CommentSlot
+      key={cardKey(card)}
+      theme={theme}
+      file={block.file}
+      card={card}
+      comments={comments}
+      widenHint={SELECTABLE_FIELDS ? "Tap another block to widen" : "Long-press another block to widen"}
+    />
   );
   return (
     <View style={styles.document}>
@@ -395,6 +484,10 @@ function EntryView({
   }
   const last = spans.length - 1;
   const breaksAfter = (row: number) => row === last || (rowCards?.get(row)?.length ?? 0) > 0;
+  const markedCell = (row: number): number | null => {
+    const span = spans[row];
+    return block.kind !== "table" || span == null ? null : gutter.markedCell(span);
+  };
   const rowView = (row: number, top: boolean, bottom: boolean): ReactNode =>
     block.kind === "code" ? (
       <View dataSet={CODE_SURFACE} style={[styles.codeRun, top && styles.codeTop, bottom && styles.codeBottom]}>
@@ -402,7 +495,15 @@ function EntryView({
       </View>
     ) : (
       <View style={[styles.tableRun, top && styles.tableTop, bottom && styles.tableBottom]}>
-        <TableRowView theme={theme} styles={styles} block={block} row={block.rows[row]} top={top} linkOpener={linkOpener} />
+        <TableRowView
+          theme={theme}
+          styles={styles}
+          block={block}
+          row={block.rows[row]}
+          top={top}
+          markedCell={markedCell(row)}
+          linkOpener={linkOpener}
+        />
       </View>
     );
   return (
@@ -421,6 +522,7 @@ function EntryView({
                   ? { offset: top ? CODE_PADDING : 0, height: CODE_LINE }
                   : { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: TEXT_LINE }
               }
+              markedCell={markedCell(row) != null}
               style={[row === 0 && styles.firstRow, row === last && styles.lastRow]}
             >
               {framed(styles, entry, row === 0, rowView(row, top, breaksAfter(row)))}
@@ -475,6 +577,7 @@ function CommentRow({
   span,
   gutter,
   firstLine: { offset, height },
+  markedCell = false,
   style,
   children,
 }: {
@@ -484,6 +587,8 @@ function CommentRow({
   span: Span | null;
   gutter: Gutter;
   firstLine: { offset: number; height: number };
+  /** The open comment is on one of the row's cells, which marks itself instead of the row. */
+  markedCell?: boolean;
   style: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
@@ -496,6 +601,9 @@ function CommentRow({
   const { mouse } = gutter;
   const row = useRef<View>(null);
   const selected = useRef<string | null>(null);
+  const rowId = useId();
+  const touch = gutter.touch(rowId, span);
+  const menu = gutter.menu(rowId);
   return (
     <Pressable
       ref={row}
@@ -506,11 +614,11 @@ function CommentRow({
         if (span != null) gutter.drag(span);
       }}
       onHoverOut={() => setRowHovered(false)}
-      onPress={mouse || span == null ? undefined : () => gutter.compose(span, false)}
-      onLongPress={mouse || span == null ? undefined : () => gutter.compose(span, true)}
+      onPress={mouse || span == null ? undefined : () => touch.tap(rowId, null, [])}
+      onLongPress={mouse || span == null || SELECTABLE_FIELDS ? undefined : () => gutter.compose(span, true)}
       style={[
         styles.row,
-        covered && { backgroundColor: tint(colors.accent, IN_SCOPE_ALPHA.fill) },
+        covered && !markedCell && { backgroundColor: tint(colors.accent, IN_SCOPE_ALPHA.fill) },
         mouse && styles.plainCursor,
         style,
       ]}
@@ -544,7 +652,10 @@ function CommentRow({
           </Pressable>
         ) : null}
       </View>
-      <View style={styles.fill}>{children}</View>
+      <View style={styles.fill}>
+        <RowTouchContext.Provider value={touch}>{children}</RowTouchContext.Provider>
+        {menu == null ? null : <TouchMenu theme={theme} items={menu} />}
+      </View>
     </Pressable>
   );
 }
@@ -632,6 +743,7 @@ function TableRowView({
   block,
   row,
   top,
+  markedCell = null,
   linkOpener,
 }: {
   theme: PluginTheme;
@@ -640,15 +752,22 @@ function TableRowView({
   row: TableBlock["rows"][number];
   /** The first row of its piece of the table, under the table's own top border. */
   top: boolean;
+  /** The cell the open comment is on. */
+  markedCell?: number | null;
   linkOpener: LinkOpener;
 }) {
   return (
     <View style={[styles.tableRow, top && styles.tableRowTop, { backgroundColor: changeTint(theme, row.change, "mark") }]}>
       {row.cells.map((cell, index) => {
         const column = block.columns[index];
+        const fill =
+          index === markedCell
+            ? tint(theme.colors.accent, IN_SCOPE_ALPHA.fill)
+            : changeTint(theme, column?.change ?? null, "block");
         return (
-          <View key={index} style={[styles.cell, { backgroundColor: changeTint(theme, column?.change ?? null, "block") }]}>
+          <View key={index} style={[styles.cell, { backgroundColor: fill }]}>
             <Runs
+              cell={index}
               theme={theme}
               style={[
                 styles.text,
@@ -698,12 +817,15 @@ function CodeLineView({
   line: CodeLine;
 }) {
   return (
-    <Text
+    <SelectableText
       style={[
         styles.codeLine,
         { backgroundColor: changeTint(theme, line.change, "mark") },
         line.change === "removed" && styles.struck,
       ]}
+      text={line.text === "" ? " " : line.text}
+      cell={null}
+      links={[]}
     >
       {line.text === ""
         ? " "
@@ -714,7 +836,7 @@ function CodeLineView({
                 {token.text}
               </Text>
             ))}
-    </Text>
+    </SelectableText>
   );
 }
 
@@ -723,25 +845,35 @@ function Runs({
   style,
   runs,
   linkOpener,
+  cell = null,
 }: {
   theme: PluginTheme;
   style: StyleProp<TextStyle>;
   runs: readonly MarkdownRun[];
   linkOpener: LinkOpener;
+  /** The index of the table cell they fill, which a tap comments on alone. */
+  cell?: number | null;
 }) {
   const { colors } = theme;
+  const text = runsText(runs);
   return (
-    <Text style={style}>
+    <SelectableText
+      style={style}
+      text={text}
+      cell={cell == null || text.trim() === "" ? null : { index: cell, text: text.trim() }}
+      links={linksOf(runs)}
+    >
       {runs.length === 0
         ? " "
         : runs.map((run, index) => {
             const open = run.href == null || run.image ? null : linkOpener(run.href);
             return (
               <Fragment key={index}>
-                {run.change === "added" && runs[index - 1]?.change === "removed" ? THIN_SPACE : null}
+                {leadOf(runs, index) === "" ? null : leadOf(runs, index)}
                 <Text
                   accessibilityRole={open == null ? undefined : "link"}
-                  onPress={open ?? undefined}
+                  // Taps in a selectable field reach the field, which lists the links instead.
+                  onPress={SELECTABLE_FIELDS ? undefined : (open ?? undefined)}
                   style={{
                     fontWeight: run.strong ? "700" : undefined,
                     fontStyle: run.em || run.image ? "italic" : undefined,
@@ -753,13 +885,37 @@ function Runs({
                       changeTint(theme, run.change, "mark") ?? (run.code ? colors.surface2 : undefined),
                   }}
                 >
-                  {run.image ? `(image: ${run.text})` : run.text}
+                  {shownOf(run)}
                 </Text>
               </Fragment>
             );
           })}
-    </Text>
+    </SelectableText>
   );
+}
+
+/** As the runs render, to read a selection from. */
+function runsText(runs: readonly MarkdownRun[]): string {
+  return runs.length === 0 ? " " : runs.map((run, index) => leadOf(runs, index) + shownOf(run)).join("");
+}
+
+function leadOf(runs: readonly MarkdownRun[], index: number): string {
+  return runs[index].change === "added" && runs[index - 1]?.change === "removed" ? THIN_SPACE : "";
+}
+
+function shownOf(run: MarkdownRun): string {
+  return run.image ? `(image: ${run.text})` : run.text;
+}
+
+function linksOf(runs: readonly MarkdownRun[]): Link[] {
+  const links: Link[] = [];
+  runs.forEach((run, index) => {
+    if (run.href == null || run.image) return;
+    const last = links.at(-1);
+    if (last != null && runs[index - 1]?.href === run.href) links[links.length - 1] = { ...last, text: last.text + run.text };
+    else links.push({ text: run.text, href: run.href });
+  });
+  return links;
 }
 
 function createStyles(theme: PluginTheme) {
