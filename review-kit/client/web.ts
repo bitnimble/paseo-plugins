@@ -27,6 +27,26 @@ declare const window: {
   navigator?: { platform?: string };
 };
 
+declare const document: {
+  getElementById(id: string): unknown;
+  createElement(tag: "style"): { id: string; textContent: string };
+  head: { appendChild(node: unknown): void };
+};
+
+const LINK_STYLE_ID = "review-kit-link-style";
+
+/** Marks a link to underline on hover, as Paseo's own markdown does; backed by `installLinkStyle`. */
+export const HOVER_LINK = { reviewlink: "" } as const;
+
+/** Idempotent; web only. */
+export function installLinkStyle(): void {
+  if (Platform.OS !== "web" || document.getElementById(LINK_STYLE_ID) != null) return;
+  const style = document.createElement("style");
+  style.id = LINK_STYLE_ID;
+  style.textContent = "[data-reviewlink]:hover { text-decoration: underline; cursor: pointer; }";
+  document.head.appendChild(style);
+}
+
 /** Routes the find shortcut to the registered panel last pressed or focused in. */
 class FindShortcuts {
   private readonly targets = new Map<() => unknown, () => void>();

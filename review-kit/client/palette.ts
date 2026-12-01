@@ -37,7 +37,7 @@ export const IN_SCOPE_ALPHA = { fill: 0.1, edge: 0.5 } as const;
 
 const MIN_DARK_SYNTAX_CONTRAST = 3;
 const LIFT_STEPS = 20;
-const DARK_LINK_CONTRAST = 7;
+const DARK_LINK_LIGHTNESS = 0.65;
 
 export interface DiffAlpha {
   readonly addLine: number;
@@ -73,14 +73,40 @@ export function legibleSyntax(theme: PluginTheme, palette: RoleColors): RoleColo
   );
 }
 
-/** Paseo's own link color, its theme's `accentBright`, which plugins aren't given. */
+/** Near Paseo's link color, its theme's `accentBright`, which plugins aren't given. */
 export function linkColor(theme: PluginTheme): string {
-  const { colors } = theme;
-  const accent = parseColor(colors.accent);
-  const surface = parseColor(colors.surface0);
-  const foreground = parseColor(colors.foreground);
-  if (!isDark(theme) || accent == null || surface == null || foreground == null) return colors.accent;
-  return toHex(lift(accent, foreground, (color) => contrast(color, surface) >= DARK_LINK_CONTRAST)).slice(0, 7);
+  const accent = parseColor(theme.colors.accent);
+  if (!isDark(theme) || accent == null) return theme.colors.accent;
+  const [hue, saturation] = toHsl(accent);
+  return toHex(fromHsl(hue, saturation, DARK_LINK_LIGHTNESS)).slice(0, 7);
+}
+
+function toHsl([r, g, b]: Rgb): [number, number, number] {
+  const [red, green, blue] = [r / 255, g / 255, b / 255];
+  const max = Math.max(red, green, blue);
+  const min = Math.min(red, green, blue);
+  const lightness = (max + min) / 2;
+  const chroma = max - min;
+  if (chroma === 0) return [0, 0, lightness];
+  const saturation = chroma / (1 - Math.abs(2 * lightness - 1));
+  const sector = max === red ? ((green - blue) / chroma) % 6 : max === green ? (blue - red) / chroma + 2 : (red - green) / chroma + 4;
+  return [(sector * 60 + 360) % 360, saturation, lightness];
+}
+
+function fromHsl(hue: number, saturation: number, lightness: number): Rgb {
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+  const second = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const base = lightness - chroma / 2;
+  const sectors: Rgb[] = [
+    [chroma, second, 0],
+    [second, chroma, 0],
+    [0, chroma, second],
+    [0, second, chroma],
+    [second, 0, chroma],
+    [chroma, 0, second],
+  ];
+  const [r, g, b] = sectors[Math.floor(hue / 60) % 6];
+  return [(r + base) * 255, (g + base) * 255, (b + base) * 255];
 }
 
 function lift(color: Rgb, toward: Rgb, done: (color: Rgb) => boolean): Rgb {

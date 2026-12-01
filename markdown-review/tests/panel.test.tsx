@@ -82,6 +82,8 @@ jest.mock("@getpaseo/plugin/client/ui", () => {
 jest.mock("../kit/client/web", () => ({
   hasMouse: () => mockMouse.current,
   selectedTextIn: () => mockSelection.current,
+  HOVER_LINK: { reviewlink: "" },
+  installLinkStyle: () => undefined,
   findShortcuts: {
     register: (_root: unknown, open: () => void) => {
       mockFindShortcut.current = open;
@@ -649,9 +651,22 @@ test("matches mark the text they're in, even after characters whose lowercase is
 test("links take Paseo's link color, without an underline", async () => {
   renderPanel();
 
-  const style = StyleSheet.flatten((await screen.findByText("Next")).props.style);
-  expect(style.color).toBe("#7a9cff");
+  const link = await screen.findByText("Next");
+  const style = StyleSheet.flatten(link.props.style);
+  expect(style.color).toBe("#4d79ff");
   expect(style.textDecorationLine).toBeUndefined();
+  expect(link.props.dataSet).toEqual({ reviewlink: "" });
+});
+
+test("inline code is set smaller than the text around it, as Paseo sets it", async () => {
+  mockEntries.current = [
+    entry({ kind: "heading", depth: 1, runs: [{ ...run("title()"), code: true }] }, 0),
+    entry({ kind: "text", runs: [run("Call "), { ...run("ship()"), code: true }] }, 2),
+  ];
+  renderPanel();
+
+  expect(StyleSheet.flatten((await screen.findByText("ship()")).props.style).fontSize).toBe(11);
+  expect(StyleSheet.flatten(screen.getByText("title()").props.style).fontSize).toBe(19);
 });
 
 function entry(block: MarkdownEntry["block"], line: number): MarkdownEntry {

@@ -48,7 +48,7 @@ import { Reveal } from "./keyboard";
 import { type Anchor, type Cell, type Link, type MenuItem, type MenuSection, type RowTouch, RowTouchContext, SELECTABLE_FIELDS, SelectableText, TouchMenu } from "./markdown-touch";
 import { CODE_SURFACE, IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, linkColor, tint } from "./palette";
 import { type SyntaxPalette, coloredTokens, useSyntaxPalette } from "./syntax-colors";
-import { hasMouse, selectedTextIn } from "./web";
+import { HOVER_LINK, hasMouse, installLinkStyle, selectedTextIn } from "./web";
 
 const CONTEXT_BLOCKS = 2;
 const HEADING_SIZES = [24, 20, 17, 15, 14, 13];
@@ -63,6 +63,7 @@ const TABLE_CELL_PADDING = 4;
 const TAP_AFTER_SELECTION_MS = 400;
 const MIN_FOLDABLE_ROWS = 6;
 const MAX_IMAGE_HEIGHT = 320;
+const INLINE_CODE_SCALE = 0.8;
 const REMOTE_IMAGE = /^(https?|data):/i;
 const WEB_IMAGE_HOST = /^https?:\/\/([^/?#]+)/i;
 
@@ -245,6 +246,7 @@ function MarkdownEntries({
 }) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const palette = useSyntaxPalette(theme);
+  useEffect(installLinkStyle, []);
   const keys = useMemo(() => entryKeys(entries), [entries]);
   const finding = useFindState(find);
   const matches = useMemo(
@@ -1338,6 +1340,8 @@ function Runs({
 }) {
   const { colors } = theme;
   const text = runsText(runs);
+  const fontSize = StyleSheet.flatten(style)?.fontSize;
+  const codeSize = fontSize == null ? undefined : Math.round(fontSize * INLINE_CODE_SCALE);
   let at = 0;
   return (
     <SelectableText
@@ -1360,10 +1364,12 @@ function Runs({
                   accessibilityRole={open == null ? undefined : "link"}
                   // Taps in a selectable field reach the field, which lists the links instead.
                   onPress={SELECTABLE_FIELDS ? undefined : (open ?? undefined)}
+                  dataSet={open == null || run.strike || run.change === "removed" ? undefined : HOVER_LINK}
                   style={{
                     fontWeight: run.strong ? "700" : undefined,
                     fontStyle: run.em || run.image ? "italic" : undefined,
                     fontFamily: run.code ? MONOSPACE : undefined,
+                    fontSize: run.code ? codeSize : undefined,
                     color: run.image ? colors.foregroundMuted : run.href != null ? styles.link.color : undefined,
                     textDecorationLine: run.strike || run.change === "removed" ? "line-through" : undefined,
                     backgroundColor:

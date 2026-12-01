@@ -21,6 +21,8 @@ import { UNCOMMITTED_MODE } from "../kit/shared/protocol";
 import { linkedDocument } from "../shared/links";
 import { documentRpc, readRpc } from "../shared/protocol";
 
+const PAGE_PADDING = 16;
+
 export function MarkdownReviewPanel(props: PluginFilePanelProps) {
   return (
     <ErrorBoundary theme={props.theme}>
@@ -125,7 +127,13 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
             scroll.current?.scrollTo({ y: target, animated: false });
           }}
           scrollEventThrottle={16}
-          contentContainerStyle={{ maxWidth: 900, width: "100%", alignSelf: "center", paddingBottom: keyboard.bottomInset }}
+          contentContainerStyle={{
+            maxWidth: 900,
+            width: "100%",
+            alignSelf: "center",
+            paddingTop: PAGE_PADDING,
+            paddingBottom: PAGE_PADDING + keyboard.bottomInset,
+          }}
         >
           <ScrollLock.Provider value={setScrollLocked}>
             <CentreAboveKeyboard.Provider value={keyboard.centre}>
