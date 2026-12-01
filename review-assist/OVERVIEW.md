@@ -189,6 +189,9 @@ isn't repeated, and neither kind can be picked as part of a section.
 Guided review agents only read their prompt, so review assist denies any permission request they
 make, such as an edit a Stop hook talked them into, and lets them carry on.
 
+**Load web images**, on by default, shows a markdown file's images from the web in the visual view as
+it opens. Off, each waits for a tap, so reading a change doesn't tell an image's server you did.
+
 **Updates**, on the same page, asks Paseo whether the source the plugin was installed from has a
 newer version, and links to the changes. Nothing is installed until you press **Update**, which runs
 Paseo's own plugin updater on the daemon host. The build runs in the background, and the plugin

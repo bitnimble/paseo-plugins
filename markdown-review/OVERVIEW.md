@@ -35,7 +35,11 @@ edits** applies them without an agent.
 
 ## Settings
 
-**Settings → Plugins → Markdown review → Updates** asks Paseo whether the source the plugin was
+**Settings → Plugins → Markdown review → Load web images**, on by default, shows a document's images
+from the web as it opens. Off, each waits for a tap, so opening a document doesn't tell an image's
+server you read it.
+
+**Updates**, on the same page, asks Paseo whether the source the plugin was
 installed from has a newer version, and links to the changes. Nothing is installed until you press
 **Update**, which runs Paseo's own plugin updater on the daemon host.
 

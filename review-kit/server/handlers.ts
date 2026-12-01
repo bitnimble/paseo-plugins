@@ -14,6 +14,7 @@ import {
 } from "../shared/protocol";
 import { submitReview, workspaceAgents } from "./agents";
 import { syntaxPalette } from "./highlight";
+import { markdownSettings } from "../shared/markdown-settings";
 import { readImage } from "./images";
 import { markdownDiff } from "./markdown";
 import { MermaidRenderer } from "./mermaid/renderer";
@@ -40,6 +41,7 @@ export function handleReviews(
   handlePacked(server, mermaidDrawRpc, (input) => mermaid.draw({ kind: "draw", ...input }));
   server.handle(paletteRpc, ({ scheme }) => ({ colors: syntaxPalette(scheme) }));
   server.handle(imageRpc, ({ path }) => readImage(path));
+  server.registerSettings(markdownSettings);
   server.handle(updateStatusRpc, () => updates.status());
   server.handle(updateRpc, () => {
     updates.install();

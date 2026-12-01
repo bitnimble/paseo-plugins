@@ -10,6 +10,7 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
+import { MarkdownSettings } from "../kit/client/markdown-settings";
 import { MENU_HOST_Z_INDEX, MenuBackdrop } from "../kit/client/menu";
 import { ModelMenu } from "../kit/client/model-menu";
 import { UpdateSettings } from "../kit/client/update-settings";
@@ -51,6 +52,7 @@ export function ReviewSettingsScreen(props: PluginSurfaceProps) {
       {menu == null ? null : <MenuBackdrop fillsWindow onPress={() => setMenu(null)} />}
       <ModelSettings {...props} menu={menu} onMenu={setMenu} />
       <DiffSettings />
+      <MarkdownSettings />
       <UpdateSettings />
     </View>
   );

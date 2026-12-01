@@ -24,6 +24,7 @@ const mockChanges: StateChange[] = [];
 const mockReads: string[] = [];
 const mockOpened: string[] = [];
 const mockImages: string[] = [];
+const mockWebImages = { current: true };
 const mockMouse = { current: false };
 const mockSelection: { current: string | null } = { current: null };
 const mockEntries: { current: MarkdownEntry[] | null } = { current: null };
@@ -52,11 +53,15 @@ const mockHandlers: Record<string, (input: never) => Promise<unknown>> = {
   },
 };
 
-jest.mock("@getpaseo/plugin", () => ({ defineRpc: (definition: unknown) => definition }));
+jest.mock("@getpaseo/plugin", () => ({
+  defineRpc: (definition: unknown) => definition,
+  defineSettings: (definition: unknown) => definition,
+}));
 jest.mock("@getpaseo/plugin/client", () => ({
   useRpc: (contract: { name: string }) => mockHandlers[contract.name],
   useFileText: () => ({ status: "ready", text: DOCUMENT }),
   usePaseo: () => ({}),
+  useSettings: () => ({ status: "ready", values: { webImages: mockWebImages.current }, revision: "" }),
   openExternalUrl: (url: string) => mockOpened.push(url),
 }));
 jest.mock("@getpaseo/plugin/client/ui", () => {
@@ -128,6 +133,7 @@ beforeEach(() => {
   mockReads.length = 0;
   mockOpened.length = 0;
   mockImages.length = 0;
+  mockWebImages.current = true;
   mockMouse.current = false;
   mockSelection.current = null;
   mockEntries.current = null;
@@ -506,6 +512,24 @@ test("images show from beside the document or the web, and fold away; a removed 
 
   expect(screen.getByText("2 images")).toBeTruthy();
   expect(screen.queryByLabelText("Local")).toBeNull();
+  getSize.mockRestore();
+});
+
+test("with web images off, a web image loads only once tapped, and a local one as usual", async () => {
+  mockWebImages.current = false;
+  const getSize = jest.spyOn(Image, "getSize").mockImplementation((_uri, success) => success(40, 20));
+  const image = (alt: string, src: string): MarkdownRun => ({ ...run(alt), href: src, image: true });
+  mockEntries.current = [entry({ kind: "text", runs: [image("Local", "a.png"), image("Remote", "https://x.test/b.png")] }, 0)];
+  renderPanel();
+
+  expect(await screen.findByLabelText("Local")).toBeTruthy();
+  expect(screen.getByText("Load image Remote from x.test")).toBeTruthy();
+  expect(screen.queryByLabelText("Remote")).toBeNull();
+  expect(getSize.mock.calls.map(([uri]) => uri)).not.toContain("https://x.test/b.png");
+
+  fireEvent.press(screen.getByLabelText("Load image Remote"));
+
+  expect(screen.getByLabelText("Remote").props.source).toEqual({ uri: "https://x.test/b.png" });
   getSize.mockRestore();
 });
 

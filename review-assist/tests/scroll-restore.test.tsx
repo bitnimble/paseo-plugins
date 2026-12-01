@@ -15,6 +15,7 @@ jest.mock("@getpaseo/plugin/client", () => ({
 }));
 jest.mock("../shared/protocol", () => ({ HIGHLIGHT_STYLES: [] }));
 jest.mock("../kit/shared/protocol", () => ({ isDeflated: () => false }));
+jest.mock("../kit/shared/markdown-settings", () => ({ markdownSettings: {} }));
 jest.mock("@getpaseo/plugin/client/ui", () => {
   const { createElement, forwardRef, useImperativeHandle, useRef } = jest.requireActual<typeof import("react")>("react");
   const { Text, View } = jest.requireActual<typeof import("react-native")>("react-native");

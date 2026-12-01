@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -17,6 +17,7 @@ import {
 import type { FileBlock } from "../shared/blocks";
 import { messageOf } from "../shared/errors";
 import { hashText } from "../shared/hash";
+import { markdownSettings } from "../shared/markdown-settings";
 import { linkedPath } from "../shared/paths";
 import {
   type MarkdownBlock,
@@ -61,6 +62,7 @@ const TAP_AFTER_SELECTION_MS = 400;
 const MIN_FOLDABLE_ROWS = 6;
 const MAX_IMAGE_HEIGHT = 320;
 const REMOTE_IMAGE = /^(https?|data):/i;
+const WEB_IMAGE_HOST = /^https?:\/\/([^/?#]+)/i;
 
 type Row =
   | { readonly kind: "entry"; readonly entry: MarkdownEntry; readonly index: number }
@@ -982,9 +984,22 @@ function MarkdownImage({
   run: MarkdownRun;
   location: DocumentLocation;
 }) {
-  const source = useImageUri(run.href, location);
+  const settings = useSettings(markdownSettings);
+  const [tapped, setTapped] = useState(false);
+  const host = run.href == null ? null : (WEB_IMAGE_HOST.exec(run.href)?.[1] ?? null);
+  const waiting = host != null && !tapped && (settings.status !== "ready" || !settings.values.webImages);
+  const source = useImageUri(waiting ? null : run.href, location);
   const measured = useImageSize(source.uri);
   const name = run.text === "" ? (run.href ?? "image") : run.text;
+  if (waiting && settings.status !== "loading") {
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel={`Load image ${name}`} onPress={() => setTapped(true)} style={styles.toggle}>
+        <Icon name="Image" size={14} color={theme.colors.foregroundMuted} />
+        <Text style={styles.toggleLabel}>{`Load image ${name} from ${host}`}</Text>
+      </Pressable>
+    );
+  }
+  if (waiting) return <Text style={styles.note}>{`Loading image ${name}…`}</Text>;
   const failed = measured === "failed" || (measured != null && (measured.width === 0 || measured.height === 0));
   const problem = source.error ?? (failed ? "can't be shown" : null);
   if (problem != null) return <Text style={styles.note}>{`Image ${name}: ${problem}`}</Text>;

@@ -1,4 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { View } from "react-native";
+import { MarkdownSettings } from "../kit/client/markdown-settings";
 import { UpdateSettings } from "../kit/client/update-settings";
 import { MarkdownReviewPanel } from "./panel";
 
@@ -14,10 +16,19 @@ export default function contribute(client: PluginClientContext): () => void {
     id: "markdown-review",
     title: "Settings",
     icon: "MessageSquare",
-    Component: UpdateSettings,
+    Component: SettingsScreen,
   });
   return () => {
     panel();
     settings();
   };
+}
+
+function SettingsScreen() {
+  return (
+    <View>
+      <MarkdownSettings />
+      <UpdateSettings />
+    </View>
+  );
 }
