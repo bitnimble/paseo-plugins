@@ -21,9 +21,9 @@ saves the comment you are writing. The view follows the file as it changes on di
 
 Comments are drafts kept on the daemon until you send them. **N comments** in the toolbar sends this
 document's comments to an agent in the workspace, with an optional message, as the same review
-attachment Paseo's Changes panel sends; a running agent takes them into its current turn. In a
-workspace with no agent yet, pick a model, mode and thinking level, and sending starts one with
-them.
+attachment Paseo's Changes panel sends; a running agent takes them into its current turn. Or pick
+**New agent**, always offered and the only choice in a workspace with no agent, to choose a model,
+mode and thinking level; sending starts one with them.
 
 **Edit selected lines**, on a comment, fills in the lines' current text for you to edit; left empty,
 it deletes them. Sending writes the suggestions into the file itself, before and without the agent,

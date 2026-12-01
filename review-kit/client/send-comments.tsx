@@ -22,6 +22,8 @@ import type { SubmitComments } from "./use-review-state";
 
 const DEFAULT_PICKS: AgentPicks = { model: null, mode: null, thinking: null };
 
+type Target = { readonly kind: "agent"; readonly id: string } | { readonly kind: "new" };
+
 export function SendComments({
   theme,
   workspaceId,
@@ -44,9 +46,9 @@ export function SendComments({
   const choices = agents.data?.agents ?? [];
   // A cached empty list may predate an agent started since; trusting it would start a second one.
   const findingAgents = agents.isPending || (agents.isFetching && choices.length === 0);
-  const startsAgent = !findingAgents && choices.length === 0;
+  const [picked, setPicked] = useState<Target | null>(null);
+  const startsAgent = !findingAgents && (choices.length === 0 || picked?.kind === "new");
   const providers = useProviders(open && startsAgent);
-  const [picked, setPicked] = useState<string | null>(null);
   const [picks, setPicks] = useState(DEFAULT_PICKS);
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -54,7 +56,9 @@ export function SendComments({
   const summary = `${count} ${count === 1 ? "comment" : "comments"}`;
   const edits = comments.filter(isEdit).length;
   const onlyEdits = edits === count;
-  const chosen = choices.find(({ id }) => id === picked) ?? choices[0] ?? null;
+  const chosen = startsAgent
+    ? null
+    : (choices.find(({ id }) => picked?.kind === "agent" && id === picked.id) ?? choices[0] ?? null);
   const form = agentForm(providers.data?.entries ?? [], picks);
   const reviewer = pickReviewer(chosen, startsAgent ? form : null, workspaceId);
   const muted = mutedText(theme);
@@ -94,19 +98,38 @@ export function SendComments({
           <View style={{ gap: 2 }}>
             {findingAgents ? (
               <Text style={muted}>Finding this workspace's agents…</Text>
-            ) : startsAgent ? (
-              <NewAgent theme={theme} form={form} picks={picks} onPicks={setPicks} loading={providers.isPending} />
+            ) : choices.length === 0 ? (
+              <NewAgent
+                theme={theme}
+                intro="No agent session is available in this workspace. Submitting comments will start a new agent with the review comments."
+                form={form}
+                picks={picks}
+                onPicks={setPicks}
+                loading={providers.isPending}
+              />
             ) : (
-              choices.map((agent) => (
+              <>
+                {choices.map((agent) => (
+                  <MenuItem
+                    key={agent.id}
+                    theme={theme}
+                    label={agent.title ?? "Untitled agent"}
+                    hint={`${agent.provider} · ${agent.status}`}
+                    checked={agent.id === chosen?.id}
+                    onPress={() => setPicked({ kind: "agent", id: agent.id })}
+                  />
+                ))}
                 <MenuItem
-                  key={agent.id}
                   theme={theme}
-                  label={agent.title ?? "Untitled agent"}
-                  hint={`${agent.provider} · ${agent.status}`}
-                  checked={agent.id === chosen?.id}
-                  onPress={() => setPicked(agent.id)}
+                  label="New agent"
+                  hint="Start one with the comments"
+                  checked={startsAgent}
+                  onPress={() => setPicked({ kind: "new" })}
                 />
-              ))
+                {startsAgent ? (
+                  <NewAgent theme={theme} intro={null} form={form} picks={picks} onPicks={setPicks} loading={providers.isPending} />
+                ) : null}
+              </>
             )}
           </View>
           <MessageInput theme={theme} initial={message} onChange={setMessage} />
@@ -116,7 +139,7 @@ export function SendComments({
               theme={theme}
               variant="default"
               icon="Send"
-              label={sending ? "Sending…" : reviewer?.kind === "new" ? "Start agent and send" : "Send to agent"}
+              label={sending ? "Sending…" : startsAgent ? "Start agent and send" : "Send to agent"}
               disabled={reviewer == null || sending}
               onPress={() => {
                 if (reviewer == null) return;
@@ -180,12 +203,14 @@ const mutedText = (theme: PluginTheme) => ({ fontSize: 14, lineHeight: 20, color
 
 function NewAgent({
   theme,
+  intro,
   form,
   picks,
   onPicks,
   loading,
 }: {
   theme: PluginTheme;
+  intro: string | null;
   form: AgentForm;
   picks: AgentPicks;
   onPicks(picks: AgentPicks): void;
@@ -216,7 +241,7 @@ function NewAgent({
     items.map(({ id, label }) => ({ value: id, label }));
   return (
     <>
-      <Text style={muted}>No agent session is available in this workspace. Submitting comments will start a new agent with the review comments.</Text>
+      {intro == null ? null : <Text style={muted}>{intro}</Text>}
       <SettingsCard>
         <SettingsRow label="Model">
           <FieldTrigger
