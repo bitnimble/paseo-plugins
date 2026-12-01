@@ -378,7 +378,7 @@ function MarkdownEntries({
                 rowCards={placement.byRow.get(row.index) ?? null}
                 slot={slot}
                 folded={folded}
-                sectionSize={end - row.index - 1}
+                sectionLines={end > row.index + 1 ? sourceLines(entries.slice(row.index + 1, end)) : null}
                 onToggle={() => toggle(row.index)}
               />
               {(placement.byEntry.get(row.index) ?? []).map(slot)}
@@ -477,6 +477,10 @@ function sectionEnd(entries: readonly MarkdownEntry[], index: number): number {
   return next < 0 ? entries.length : next;
 }
 
+function sourceLines(entries: readonly MarkdownEntry[]): number {
+  return entries.reduce((total, { lines }) => total + (lines == null ? 0 : lines.end - lines.start + 1), 0);
+}
+
 function hiddenBySections(entries: readonly MarkdownEntry[], collapsed: ReadonlySet<number>): Set<number> {
   const hidden = new Set<number>();
   for (const index of collapsed) {
@@ -572,7 +576,7 @@ function EntryView({
   rowCards,
   slot,
   folded,
-  sectionSize,
+  sectionLines,
   onToggle,
 }: {
   theme: PluginTheme;
@@ -585,8 +589,8 @@ function EntryView({
   rowCards: ReadonlyMap<number, Card[]> | null;
   slot(card: Card): ReactNode;
   folded: boolean;
-  /** The blocks under a heading, up to the next heading as high. */
-  sectionSize: number;
+  /** The source lines of the blocks under a heading, up to the next heading as high; null for no section. */
+  sectionLines: number | null;
   onToggle(): void;
 }) {
   const { colors } = theme;
@@ -644,7 +648,7 @@ function EntryView({
             styles,
             entry,
             fold == null,
-            block.kind === "heading" && sectionSize > 0 ? (
+            block.kind === "heading" && sectionLines != null ? (
               <View style={styles.section}>
                 <View style={styles.fill}>{content}</View>
                 <FoldToggle
@@ -652,7 +656,7 @@ function EntryView({
                   styles={styles}
                   folded={folded}
                   what={`section ${runsText(block.runs).trim()}`}
-                  label={folded ? (sectionSize === 1 ? "1 block" : `${sectionSize} blocks`) : null}
+                  label={folded ? (sectionLines === 1 ? "~1 line" : `~${sectionLines} lines`) : null}
                   onPress={onToggle}
                 />
               </View>

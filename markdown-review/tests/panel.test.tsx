@@ -428,13 +428,36 @@ test("a heading folds its section away, leaving the section's comments showing",
 
   expect(screen.queryByText("Ship it.")).toBeNull();
   expect(screen.queryByText("cell")).toBeNull();
-  expect(screen.getByText("4 blocks")).toBeTruthy();
   expect(screen.getByText("On the const.")).toBeTruthy();
 
   fireEvent.press(screen.getByLabelText("Expand section Plan"));
 
   expect(screen.getByText("Ship it.")).toBeTruthy();
-  expect(screen.queryByText("4 blocks")).toBeNull();
+});
+
+test("a folded section counts the lines of every block in it, nested sections too, up to the next heading as high", async () => {
+  const spanning = (block: MarkdownEntry["block"], start: number, end: number): MarkdownEntry => ({
+    ...entry(block, start),
+    lines: { side: "new", start, end },
+  });
+  mockEntries.current = [
+    entry({ kind: "heading", depth: 1, runs: [run("Plan")] }, 0),
+    spanning({ kind: "text", runs: [run("Ship it.")] }, 2, 4),
+    entry({ kind: "heading", depth: 2, runs: [run("Detail")] }, 6),
+    spanning({ kind: "text", runs: [run("Small print.")] }, 8, 12),
+    entry({ kind: "heading", depth: 1, runs: [run("Next")] }, 14),
+    entry({ kind: "text", runs: [run("After.")] }, 16),
+  ];
+  renderPanel();
+
+  fireEvent.press(await screen.findByLabelText("Collapse section Detail"));
+  expect(screen.getByText("~5 lines")).toBeTruthy();
+
+  fireEvent.press(screen.getByLabelText("Collapse section Plan"));
+
+  expect(screen.getByText("~9 lines")).toBeTruthy();
+  expect(screen.queryByText("Detail")).toBeNull();
+  expect(screen.getByText("After.")).toBeTruthy();
 });
 
 test("large code blocks, tables and diagrams fold to a summary, keeping their comments; small ones don't fold", async () => {
