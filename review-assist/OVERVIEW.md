@@ -36,8 +36,8 @@ it was scrolled to, unless the diff was switched elsewhere since.
 **View** switches between unified and split layouts, wraps long lines, hides lines that only
 changed in whitespace, as `git diff -w` would, and lists the side pane's files flat or as a tree.
 These change how lines are shown, never which section they belong to. In the guided review,
-**Sections** shows them **One at a time**, with **Previous** and **Next** beneath each, or **All in
-one scroll**, each under its title and description. Phones and narrow panels keep their own choice,
+**Sections** shows them **One at a time**, with **Previous** and **Next** beneath each, and above it
+too on a phone or narrow panel, or **All in one scroll**, each under its title and description. Phones and narrow panels keep their own choice,
 all in one scroll by default; wider panels default to one at a time. Drag the side pane's edge to
 resize it, or hide and show it with the button at the toolbar's left; these choices are saved on the
 daemon.

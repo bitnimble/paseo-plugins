@@ -1,0 +1,114 @@
+import { expect, jest, test } from "@jest/globals";
+import type { PluginTheme } from "@getpaseo/plugin";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import { GuidedView } from "../client/guided-view";
+import { parseDiff } from "../kit/shared/diff";
+import type { GuideRecord } from "../shared/protocol";
+import type { ViewOptions } from "../shared/settings";
+
+jest.mock("@getpaseo/plugin/client", () => ({
+  useRpc: () => async () => ({ status: "failed", error: "offline" }),
+}));
+jest.mock("../shared/protocol", () => ({ HIGHLIGHT_STYLES: [] }));
+jest.mock("../kit/shared/protocol", () => ({ isDeflated: () => false }));
+jest.mock("../kit/shared/markdown-settings", () => ({ markdownSettings: {} }));
+jest.mock("@getpaseo/plugin/client/ui", () => {
+  const { Text, View } = jest.requireActual<typeof import("react-native")>("react-native");
+  return { Icon: () => null, Loading: () => null, TextInput: Text, ScrollView: View };
+});
+
+const theme = {
+  colors: {
+    surface0: "#101010",
+    surface1: "#181818",
+    surface2: "#202020",
+    foreground: "#ffffff",
+    foregroundMuted: "#aaaaaa",
+    border: "#333333",
+    accent: "#3794ff",
+    statusSuccess: "#00ff00",
+    statusDanger: "#ff0000",
+  },
+} as unknown as PluginTheme;
+
+const view: ViewOptions = {
+  layout: "unified",
+  wrapLines: true,
+  hideWhitespace: false,
+  difftastic: false,
+  fileList: "flat",
+  paneWidth: 300,
+  showPane: false,
+  sections: "paged",
+};
+
+const added = (path: string): string[] => [
+  `diff --git a/${path} b/${path}`,
+  "new file mode 100644",
+  "--- /dev/null",
+  `+++ b/${path}`,
+  "@@ -0,0 +1,1 @@",
+  "+line",
+];
+const raw = [...added("a.ts"), ...added("b.ts"), ""].join("\n");
+const diff = parseDiff(raw);
+const record: GuideRecord = {
+  diffHash: "hash",
+  raw,
+  base: { label: "main", sha: "base" },
+  root: "/repo",
+  tree: "tree",
+  facts: { generated: {}, sizes: {}, lfs: [] },
+  sections: [
+    { id: "s1", title: "First", description: "", regions: [{ kind: "file", fileIndex: 0 }] },
+    { id: "s2", title: "Second", description: "", regions: [{ kind: "file", fileIndex: 1 }] },
+  ],
+  model: "model",
+  createdAt: "2026-12-02T00:00:00.000Z",
+};
+
+function renderGuide(narrow: boolean, onSection: (index: number) => void): void {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
+      <GuidedView
+        theme={theme}
+        narrow={narrow}
+        paneShown={false}
+        onCloseDrawer={() => undefined}
+        view={view}
+        onResizePane={() => undefined}
+        fold={null}
+        live={{ status: "loading" }}
+        guide={{ job: null, record, diff }}
+        guideError={null}
+        generate={() => undefined}
+        section={0}
+        onSection={onSection}
+        onScroll={() => undefined}
+        stateLoaded
+        viewedMarks={[]}
+        setViewed={() => undefined}
+        comments={{ comments: [], save: () => undefined, remove: () => undefined }}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+test("on a phone each section has Previous and Next at its top as well as beneath it", () => {
+  const onSection = jest.fn();
+  renderGuide(true, onSection);
+
+  const nexts = screen.getAllByLabelText("Next");
+  expect(nexts).toHaveLength(2);
+  expect(screen.getAllByLabelText("Previous")).toHaveLength(2);
+
+  fireEvent.press(nexts[0]);
+  expect(onSection).toHaveBeenCalledWith(1);
+});
+
+test("a wide panel keeps Previous and Next beneath the section only", () => {
+  renderGuide(false, () => undefined);
+
+  expect(screen.getAllByLabelText("Next")).toHaveLength(1);
+});
