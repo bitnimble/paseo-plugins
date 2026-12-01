@@ -14,6 +14,11 @@ or a code block or table of six or more lines or rows, folds to a one-line summa
 above it; comments in what's folded stay showing. A link to another markdown document opens it in place, with **Back** in the
 toolbar to return; web links open in the browser.
 
+Ctrl+F, or Cmd+F on a Mac, finds text in the document, ignoring case: every match is marked, Enter
+and Shift+Enter or the arrows step through them, scrolling each into view and unfolding what hides
+it, and Escape closes the bar. It finds in the panel you last clicked or typed in. On a touchscreen,
+**Find** in the toolbar opens it.
+
 Hover a block, or a line of a code block or row of a table, and press **+** to comment on the lines
 it is written on. Drag the **+** over the blocks below or above, or shift-click another **+**, to
 widen the comment to them; select text first to comment on just that text. On a touchscreen, tap a

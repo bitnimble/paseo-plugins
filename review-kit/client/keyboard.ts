@@ -20,6 +20,7 @@ export interface Span {
 const KEYBOARD_WAIT_MS = 600;
 const RESIZE_SETTLE_MS = 150;
 const MIN_KEYBOARD_HEIGHT = 120;
+const REVEAL_MARGIN = 48;
 
 /** Scrolls `node` to the middle of what the soft keyboard leaves visible; returns a cancel. */
 export const CentreAboveKeyboard = createContext<(node: View) => () => void>(() => () => undefined);
@@ -70,6 +71,24 @@ export function useCentreAboveKeyboard(
   );
   useEffect(scrollToPending, [bottomInset, scrollToPending]);
   return { centre, bottomInset };
+}
+
+/** Scrolls `node` to the middle of the list unless it's already clear of the list's edges. */
+export const Reveal = createContext<(node: View) => void>(() => undefined);
+
+export function useReveal(frame: RefObject<View | null>, scroller: RefObject<Scroller | null>): (node: View) => void {
+  return useCallback(
+    (node: View) => {
+      const list = frame.current;
+      if (list == null) return;
+      void Promise.all([spanOf(list), spanOf(node)]).then(([shown, target]) => {
+        if (target.top >= shown.top + REVEAL_MARGIN && target.bottom <= shown.bottom - REVEAL_MARGIN) return;
+        const scrolling = scroller.current;
+        scrolling?.scrollTo(Math.max(0, scrolling.offset() + centring(shown, target, shown).scroll), true);
+      });
+    },
+    [frame, scroller],
+  );
 }
 
 /**

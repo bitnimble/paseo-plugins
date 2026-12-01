@@ -6,7 +6,9 @@ import { type ScrollView as NativeScrollView, Text, View } from "react-native";
 import { Button, FileLabel } from "../kit/client/controls";
 import { ErrorBoundary } from "../kit/client/error-boundary";
 import type { FileText } from "../kit/client/file-text";
-import { CentreAboveKeyboard, type Scroller, useCentreAboveKeyboard } from "../kit/client/keyboard";
+import { CentreAboveKeyboard, Reveal, type Scroller, useCentreAboveKeyboard, useReveal } from "../kit/client/keyboard";
+import { FindBar, MarkdownFind, useFindShortcut } from "../kit/client/markdown-find";
+import { hasMouse } from "../kit/client/web";
 import { type LinkOpener, MarkdownBody, openExternalLink } from "../kit/client/markdown-view";
 import { Toolbar } from "../kit/client/menu";
 import { SendComments } from "../kit/client/send-comments";
@@ -71,6 +73,11 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
     scrollTo: (y, animated) => scroll.current?.scrollTo({ y, animated }),
   });
   const keyboard = useCentreAboveKeyboard(frame, scroller, draft != null);
+  const reveal = useReveal(frame, scroller);
+  const [find] = useState(() => new MarkdownFind());
+  const touchscreen = !hasMouse();
+  const root = useRef<View>(null);
+  useFindShortcut(root, find);
   const [scrollLocked, setScrollLocked] = useState(false);
   const note = { color: theme.colors.foregroundMuted, fontSize: 13, padding: 16 };
 
@@ -79,13 +86,14 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
   }
   if (document == null) return <Loading />;
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
-      {comments.length === 0 && trail.length === 0 ? null : (
+    <View ref={root} style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+      {comments.length === 0 && trail.length === 0 && !touchscreen ? null : (
         <Toolbar theme={theme}>
           {trail.length === 0 ? null : (
             <Button theme={theme} size="xs" variant="ghost" icon="ArrowLeft" label="Back" onPress={() => follow(trail.slice(0, -1))} />
           )}
           <FileLabel theme={theme} path={document.path} />
+          {touchscreen ? <Button theme={theme} size="xs" variant="ghost" icon="Search" label="Find" onPress={find.open} /> : null}
           {comments.length === 0 ? null : (
             <SendComments
               theme={theme}
@@ -121,20 +129,24 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
         >
           <ScrollLock.Provider value={setScrollLocked}>
             <CentreAboveKeyboard.Provider value={keyboard.centre}>
-              <MarkdownBody
-                block={block}
-                text={text}
-                theme={theme}
-                comments={commentsHere}
-                view="document"
-                noteStyle={note}
-                fallback={null}
-                linkOpener={linkOpener}
-                location={{ path: shownPath, root: document.root }}
-              />
+              <Reveal.Provider value={reveal}>
+                <MarkdownBody
+                  block={block}
+                  text={text}
+                  theme={theme}
+                  comments={commentsHere}
+                  view="document"
+                  noteStyle={note}
+                  fallback={null}
+                  linkOpener={linkOpener}
+                  location={{ path: shownPath, root: document.root }}
+                  find={find}
+                />
+              </Reveal.Provider>
             </CentreAboveKeyboard.Provider>
           </ScrollLock.Provider>
         </ScrollView>
+        <FindBar theme={theme} find={find} />
       </View>
     </View>
   );

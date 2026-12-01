@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type GestureResponderEvent,
   Image,
@@ -41,8 +41,10 @@ import {
 } from "./comments";
 import type { FileText } from "./file-text";
 import { useImageSize } from "./image-size";
+import { type MarkdownFind, useFindState } from "./markdown-find";
 import { MermaidDiagram } from "./mermaid-view";
 import { usePackedRpc } from "./packed";
+import { Reveal } from "./keyboard";
 import { type Anchor, type Cell, type Link, type MenuItem, type MenuSection, type RowTouch, RowTouchContext, SELECTABLE_FIELDS, SelectableText, TouchMenu } from "./markdown-touch";
 import { CODE_SURFACE, IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, linkColor, tint } from "./palette";
 import { type SyntaxPalette, coloredTokens, useSyntaxPalette } from "./syntax-colors";
@@ -116,6 +118,23 @@ type Touched = TouchedRow &
     | { readonly kind: "selection"; readonly owner: string; readonly text: string }
   );
 
+/** A find match in one entry's text: `row` is a code line or table row, `cell` a table cell. */
+interface FoundMatch {
+  readonly entry: number;
+  readonly row: number | null;
+  readonly cell: number | null;
+  readonly start: number;
+  readonly end: number;
+}
+
+interface FindMark {
+  readonly start: number;
+  readonly end: number;
+  readonly current: boolean;
+}
+
+type MarksOf = (row: number | null, cell: number | null) => readonly FindMark[];
+
 interface Placement {
   readonly byEntry: ReadonlyMap<number, Card[]>;
   /** Cards under one line of a code block: by entry, then by the line's index in the block. */
@@ -133,6 +152,7 @@ export function MarkdownBody({
   fallback,
   linkOpener,
   location,
+  find,
 }: {
   block: FileBlock;
   text: FileText;
@@ -143,6 +163,7 @@ export function MarkdownBody({
   fallback: ReactNode;
   linkOpener: LinkOpener;
   location: DocumentLocation;
+  find: MarkdownFind | null;
 }) {
   // The file's previous text, standing in while its new one loads, doesn't match the new hunks.
   const current = text.status === "ready" && !text.previous ? text.text : null;
@@ -178,6 +199,7 @@ export function MarkdownBody({
       view={view}
       linkOpener={linkOpener}
       location={location}
+      find={find}
     />
   );
 }
@@ -209,6 +231,7 @@ function MarkdownEntries({
   view,
   linkOpener,
   location,
+  find,
 }: {
   theme: PluginTheme;
   block: FileBlock;
@@ -218,16 +241,41 @@ function MarkdownEntries({
   view: MarkdownView;
   linkOpener: LinkOpener;
   location: DocumentLocation;
+  find: MarkdownFind | null;
 }) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const palette = useSyntaxPalette(theme);
   const keys = useMemo(() => entryKeys(entries), [entries]);
+  const finding = useFindState(find);
+  const matches = useMemo(
+    () => findMatches(entries, finding.open ? finding.query : ""),
+    [entries, finding.open, finding.query],
+  );
+  useEffect(() => find?.setCount(matches.length), [find, matches.length]);
+  const current = matches.at(finding.index) ?? null;
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(new Set());
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(new Set());
   const expanded = indicesOf(keys, expandedKeys);
-  const collapsed = indicesOf(keys, collapsedKeys);
+  const collapsed = openedTo(entries, indicesOf(keys, collapsedKeys), current?.entry ?? null);
   const placement = useMemo(() => placeCards(fileCards(comments), entries, sides), [comments, entries, sides]);
   const pinned = useMemo(() => new Set([...placement.byEntry.keys(), ...placement.byRow.keys()]), [placement]);
+  const shownPinned = current == null ? pinned : new Set(pinned).add(current.entry);
+  const matchesAt = useMemo(() => {
+    const byText = new Map<string, FoundMatch[]>();
+    for (const match of matches) {
+      const key = textKey(match.entry, match.row, match.cell);
+      const found = byText.get(key);
+      if (found == null) byText.set(key, [match]);
+      else found.push(match);
+    }
+    return byText;
+  }, [matches]);
+  const marksOf = (entry: number): MarksOf => (row, cell) =>
+    (matchesAt.get(textKey(entry, row, cell)) ?? []).map((match) => ({
+      start: match.start,
+      end: match.end,
+      current: match === current,
+    }));
   const scope = draftScope(block.file, comments.draft, [sides.original.lines, sides.modified.lines]);
   const grabbed = useRef<{ span: Span; excerpt: string | null } | null>(null);
   const [touched, setTouched] = useState<Touched | null>(null);
@@ -360,7 +408,7 @@ function MarkdownEntries({
   const hidden = hiddenBySections(entries, collapsed);
   return (
     <View style={styles.document}>
-      {rowsOf(entries, view === "diff" ? expanded : null, pinned).map((row) => {
+      {rowsOf(entries, view === "diff" ? expanded : null, shownPinned).map((row) => {
         if (row.kind === "entry") {
           if (hidden.has(row.index)) return null;
           const end = sectionEnd(entries, row.index);
@@ -380,6 +428,9 @@ function MarkdownEntries({
                 folded={folded}
                 sectionLines={end > row.index + 1 ? sourceLines(entries.slice(row.index + 1, end)) : null}
                 onToggle={() => toggle(row.index)}
+                marks={marksOf(row.index)}
+                current={current?.entry === row.index ? current : null}
+                moves={finding.moves}
               />
               {(placement.byEntry.get(row.index) ?? []).map(slot)}
               {folded ? range(row.index + 1, end).flatMap(cardsOf).map(slot) : null}
@@ -475,6 +526,55 @@ function sectionEnd(entries: readonly MarkdownEntry[], index: number): number {
     (entry, at) => at > index && entry.block.kind === "heading" && entry.block.depth <= block.depth,
   );
   return next < 0 ? entries.length : next;
+}
+
+/** Every case-insensitive occurrence of `query` in the text the entries show, in document order. */
+function findMatches(entries: readonly MarkdownEntry[], query: string): FoundMatch[] {
+  if (query === "") return [];
+  // Regex, not toLowerCase: lowercasing can change length ("İ"), shifting every offset after it.
+  const needle = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+  return entries.flatMap((entry, index) =>
+    searchedTexts(entry.block).flatMap(({ row, cell, text }) =>
+      [...text.matchAll(needle)].map((found) => ({
+        entry: index,
+        row,
+        cell,
+        start: found.index,
+        end: found.index + found[0].length,
+      })),
+    ),
+  );
+}
+
+function textKey(entry: number, row: number | null, cell: number | null): string {
+  return `${entry}:${row}:${cell}`;
+}
+
+/** As `Runs`, `CodeLineView` and `TableRowView` render them, so match offsets index their text. */
+function searchedTexts(block: MarkdownBlock): { row: number | null; cell: number | null; text: string }[] {
+  switch (block.kind) {
+    case "heading":
+      return [{ row: null, cell: null, text: runsText(block.runs) }];
+    case "text":
+      return [{ row: null, cell: null, text: runsText(block.runs.filter((run) => !isShownImage(run))) }];
+    case "code":
+      return isMermaid(block) ? [] : block.lines.map(({ text }, row) => ({ row, cell: null, text }));
+    case "table":
+      return block.rows.flatMap(({ cells }, row) => cells.map((runs, cell) => ({ row, cell, text: runsText(runs) })));
+    case "rule":
+      return [];
+  }
+}
+
+/** `collapsed` without the folds that hide the entry at `revealed`; a folded heading still shows itself. */
+function openedTo(entries: readonly MarkdownEntry[], collapsed: ReadonlySet<number>, revealed: number | null): ReadonlySet<number> {
+  if (revealed == null) return collapsed;
+  const hidesItself = entries[revealed]?.block.kind !== "heading";
+  return new Set(
+    [...collapsed].filter(
+      (index) => !(index === revealed && hidesItself) && !(index < revealed && revealed < sectionEnd(entries, index)),
+    ),
+  );
 }
 
 function sourceLines(entries: readonly MarkdownEntry[]): number {
@@ -578,6 +678,9 @@ function EntryView({
   folded,
   sectionLines,
   onToggle,
+  marks,
+  current,
+  moves,
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
@@ -592,6 +695,10 @@ function EntryView({
   /** The source lines of the blocks under a heading, up to the next heading as high; null for no section. */
   sectionLines: number | null;
   onToggle(): void;
+  marks: MarksOf;
+  /** The current find match, when it's in this entry. */
+  current: FoundMatch | null;
+  moves: number;
 }) {
   const { colors } = theme;
   const { change, block } = entry;
@@ -631,7 +738,15 @@ function EntryView({
   }
   if (spans == null || (block.kind !== "code" && block.kind !== "table")) {
     const content = (
-      <BlockView theme={theme} styles={styles} palette={palette} block={block} linkOpener={linkOpener} location={location} />
+      <BlockView
+        theme={theme}
+        styles={styles}
+        palette={palette}
+        block={block}
+        linkOpener={linkOpener}
+        location={location}
+        marks={marks}
+      />
     );
     return (
       <View style={container}>
@@ -642,6 +757,7 @@ function EntryView({
           span={entry.lines}
           gutter={gutter}
           firstLine={firstLine(block)}
+          revealed={current == null ? null : moves}
           style={styles.blockRow}
         >
           {framed(
@@ -677,7 +793,7 @@ function EntryView({
   const rowView = (row: number, top: boolean, bottom: boolean): ReactNode =>
     block.kind === "code" ? (
       <View dataSet={CODE_SURFACE} style={[styles.codeRun, top && styles.codeTop, bottom && styles.codeBottom]}>
-        <CodeLineView theme={theme} styles={styles} palette={palette} line={block.lines[row]} />
+        <CodeLineView theme={theme} styles={styles} palette={palette} line={block.lines[row]} marks={marks(row, null)} />
       </View>
     ) : (
       <View style={[styles.tableRun, top && styles.tableTop, bottom && styles.tableBottom]}>
@@ -689,6 +805,7 @@ function EntryView({
           top={top}
           markedCell={markedCell(row)}
           linkOpener={linkOpener}
+          marks={(cell) => marks(row, cell)}
         />
       </View>
     );
@@ -711,6 +828,7 @@ function EntryView({
                   : { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: TEXT_LINE }
               }
               markedCell={markedCell(row) != null}
+              revealed={current?.row === row ? moves : null}
               style={[first(row) && styles.firstRow, row === last && styles.lastRow]}
             >
               {framed(styles, entry, first(row), rowView(row, top, breaksAfter(row)))}
@@ -796,6 +914,7 @@ function CommentRow({
   gutter,
   firstLine: { offset, height },
   markedCell = false,
+  revealed = null,
   style,
   children,
 }: {
@@ -807,6 +926,8 @@ function CommentRow({
   firstLine: { offset: number; height: number };
   /** The open comment is on one of the row's cells, which marks itself instead of the row. */
   markedCell?: boolean;
+  /** `FindState.moves` while the current find match is in this row, which scrolls into view on each. */
+  revealed?: number | null;
   style: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
@@ -828,6 +949,10 @@ function CommentRow({
     setAnchor(null);
     if (menuOpen) row.current?.measureInWindow((x, y, _width, rowHeight) => setAnchor({ x, y, height: rowHeight }));
   }, [menuOpen]);
+  const reveal = useContext(Reveal);
+  useEffect(() => {
+    if (revealed != null && row.current != null) reveal(row.current);
+  }, [revealed, reveal]);
   return (
     <Pressable
       ref={row}
@@ -909,6 +1034,7 @@ function BlockView({
   block,
   linkOpener,
   location,
+  marks,
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
@@ -916,17 +1042,29 @@ function BlockView({
   block: MarkdownBlock;
   linkOpener: LinkOpener;
   location: DocumentLocation;
+  marks: MarksOf;
 }) {
   switch (block.kind) {
     case "heading": {
       const fontSize = headingSize(block.depth);
       const size = { fontSize, lineHeight: headingLineHeight(fontSize) };
-      return <Runs theme={theme} styles={styles} style={[styles.heading, size]} runs={block.runs} linkOpener={linkOpener} />;
+      return (
+        <Runs
+          theme={theme}
+          styles={styles}
+          style={[styles.heading, size]}
+          runs={block.runs}
+          linkOpener={linkOpener}
+          marks={marks(null, null)}
+        />
+      );
     }
     case "text": {
       const images = block.runs.filter(isShownImage);
       const words = block.runs.filter((run) => !isShownImage(run));
-      const text = <Runs theme={theme} styles={styles} style={styles.text} runs={words} linkOpener={linkOpener} />;
+      const text = (
+        <Runs theme={theme} styles={styles} style={styles.text} runs={words} linkOpener={linkOpener} marks={marks(null, null)} />
+      );
       if (images.length === 0) return text;
       return (
         <View style={styles.figure}>
@@ -968,6 +1106,7 @@ function BlockView({
               row={row}
               top={index === 0}
               linkOpener={linkOpener}
+              marks={(cell) => marks(index, cell)}
             />
           ))}
         </View>
@@ -1052,6 +1191,7 @@ function TableRowView({
   top,
   markedCell = null,
   linkOpener,
+  marks,
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
@@ -1062,6 +1202,7 @@ function TableRowView({
   /** The cell the open comment is on. */
   markedCell?: number | null;
   linkOpener: LinkOpener;
+  marks(cell: number): readonly FindMark[];
 }) {
   return (
     <View style={[styles.tableRow, top && styles.tableRowTop, { backgroundColor: changeTint(theme, row.change, "mark") }]}>
@@ -1085,6 +1226,7 @@ function TableRowView({
               ]}
               runs={cell}
               linkOpener={linkOpener}
+              marks={marks(index)}
             />
           </View>
         );
@@ -1118,12 +1260,16 @@ function CodeLineView({
   styles,
   palette,
   line,
+  marks = [],
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
   palette: SyntaxPalette | null;
   line: CodeLine;
+  marks?: readonly FindMark[];
 }) {
+  const tokens = line.tokens == null || palette == null ? [{ text: line.text, color: null }] : coloredTokens(line.tokens, line.text, palette);
+  let at = 0;
   return (
     <SelectableText
       style={[
@@ -1137,15 +1283,39 @@ function CodeLineView({
     >
       {line.text === ""
         ? " "
-        : line.tokens == null || palette == null
-          ? line.text
-          : coloredTokens(line.tokens, line.text, palette).map((token, at) => (
-              <Text key={at} style={token.color == null ? undefined : { color: token.color }}>
-                {token.text}
+        : tokens.map((token, index) => {
+            const from = at;
+            at += token.text.length;
+            return (
+              <Text key={index} style={token.color == null ? undefined : { color: token.color }}>
+                {marked(styles, token.text, from, marks)}
               </Text>
-            ))}
+            );
+          })}
     </SelectableText>
   );
+}
+
+/** `text`, found at `from` in its whole, with the find marks over it picked out. */
+function marked(styles: MarkdownStyles, text: string, from: number, marks: readonly FindMark[]): ReactNode {
+  const to = from + text.length;
+  const over = marks.filter(({ start, end }) => start < to && end > from);
+  if (over.length === 0) return text;
+  const pieces: ReactNode[] = [];
+  let at = from;
+  for (const mark of over) {
+    const start = Math.max(mark.start, from);
+    const end = Math.min(mark.end, to);
+    if (start > at) pieces.push(text.slice(at - from, start - from));
+    pieces.push(
+      <Text key={start} style={mark.current ? styles.currentMatch : styles.match}>
+        {text.slice(start - from, end - from)}
+      </Text>,
+    );
+    at = end;
+  }
+  if (at < to) pieces.push(text.slice(at - from));
+  return pieces;
 }
 
 function Runs({
@@ -1155,6 +1325,7 @@ function Runs({
   runs,
   linkOpener,
   cell = null,
+  marks,
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
@@ -1163,9 +1334,11 @@ function Runs({
   linkOpener: LinkOpener;
   /** The index of the table cell they fill, which a tap comments on alone. */
   cell?: number | null;
+  marks: readonly FindMark[];
 }) {
   const { colors } = theme;
   const text = runsText(runs);
+  let at = 0;
   return (
     <SelectableText
       style={style}
@@ -1177,9 +1350,12 @@ function Runs({
         ? " "
         : runs.map((run, index) => {
             const open = run.href == null || run.image ? null : linkOpener(run.href);
+            const lead = leadOf(runs, index);
+            const from = at + lead.length;
+            at = from + shownOf(run).length;
             return (
               <Fragment key={index}>
-                {leadOf(runs, index) === "" ? null : leadOf(runs, index)}
+                {lead === "" ? null : lead}
                 <Text
                   accessibilityRole={open == null ? undefined : "link"}
                   // Taps in a selectable field reach the field, which lists the links instead.
@@ -1194,7 +1370,7 @@ function Runs({
                       changeTint(theme, run.change, "mark") ?? (run.code ? colors.surface2 : undefined),
                   }}
                 >
-                  {shownOf(run)}
+                  {marked(styles, shownOf(run), from, marks)}
                 </Text>
               </Fragment>
             );
@@ -1275,6 +1451,8 @@ function createStyles(theme: PluginTheme) {
     hiddenLabel: { fontSize: 12, color: colors.foregroundMuted },
     section: { flexDirection: "row", alignItems: "center", gap: 8 },
     link: { color: linkColor(theme) },
+    match: { backgroundColor: tint(colors.statusWarning, 0.35) },
+    currentMatch: { backgroundColor: colors.statusWarning, color: colors.surface0 },
     figure: { gap: 6 },
     images: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
     image: { maxWidth: "100%", borderRadius: 8 },

@@ -25,6 +25,7 @@ const mockReads: string[] = [];
 const mockOpened: string[] = [];
 const mockImages: string[] = [];
 const mockWebImages = { current: true };
+const mockFindShortcut: { current: () => void } = { current: () => undefined };
 const mockMouse = { current: false };
 const mockSelection: { current: string | null } = { current: null };
 const mockEntries: { current: MarkdownEntry[] | null } = { current: null };
@@ -81,6 +82,12 @@ jest.mock("@getpaseo/plugin/client/ui", () => {
 jest.mock("../kit/client/web", () => ({
   hasMouse: () => mockMouse.current,
   selectedTextIn: () => mockSelection.current,
+  findShortcuts: {
+    register: (_root: unknown, open: () => void) => {
+      mockFindShortcut.current = open;
+      return () => undefined;
+    },
+  },
 }));
 
 const ENTRIES: MarkdownEntry[] = [
@@ -169,7 +176,7 @@ test("a comment on a block of an unchanged document is saved against the documen
   fireEvent.press(await screen.findByText("Ship it."));
   fireEvent.press(screen.getByLabelText("Comment here"));
   expect(screen.queryByText(/unchanged block/)).toBeNull();
-  expect(screen.queryByText(/plan\.md/)).toBeNull();
+  expect(screen.queryByText("1 comment")).toBeNull();
   fireEvent.changeText(screen.getByLabelText("Comment on line 3"), "Say when.");
   fireEvent.press(screen.getByText("Add comment"));
 
@@ -556,6 +563,89 @@ test("with web images off, a web image loads only once tapped, and a local one a
   getSize.mockRestore();
 });
 
+test("the find shortcut opens a bar that marks every match, steps through them, and clears them on close", async () => {
+  mockEntries.current = [
+    entry({ kind: "text", runs: [run("Ship it, "), { ...run("ship"), strong: true }, run(" fast.")] }, 0),
+    entry({ kind: "code", language: null, lines: [{ text: "ship()", change: null, tokens: null, line: 2 }] }, 2),
+  ];
+  renderPanel();
+  await screen.findByText("ship");
+
+  act(() => mockFindShortcut.current());
+  fireEvent.changeText(screen.getByLabelText("Find in document"), "SHIP");
+
+  expect(screen.getByText("1 of 3")).toBeTruthy();
+  expect(matchFills()).toEqual([CURRENT, OTHER, OTHER]);
+
+  fireEvent(screen.getByLabelText("Find in document"), "submitEditing");
+  expect(screen.getByText("2 of 3")).toBeTruthy();
+  expect(matchFills()).toEqual([OTHER, CURRENT, OTHER]);
+
+  fireEvent.press(screen.getByLabelText("Previous match"));
+  fireEvent.press(screen.getByLabelText("Previous match"));
+  expect(screen.getByText("3 of 3")).toBeTruthy();
+
+  fireEvent(screen.getByLabelText("Find in document"), "keyPress", { nativeEvent: { key: "Escape" } });
+  expect(screen.queryByLabelText("Find in document")).toBeNull();
+  expect(matchFills()).toEqual([]);
+});
+
+test("on a touchscreen the toolbar always shows, with Find; with a mouse it waits for a comment or a link followed", async () => {
+  renderPanel();
+
+  fireEvent.press(await screen.findByLabelText("Find"));
+
+  expect(screen.getByLabelText("Find in document")).toBeTruthy();
+  expect(screen.getByText(/plan\.md/)).toBeTruthy();
+
+  screen.unmount();
+  mockMouse.current = true;
+  renderPanel();
+
+  await screen.findByText("Ship it.");
+  expect(screen.queryByLabelText("Find")).toBeNull();
+  expect(screen.queryByText(/plan\.md/)).toBeNull();
+});
+
+test("the current match opens the folds hiding it, which close again once find moves on", async () => {
+  mockEntries.current = [
+    entry({ kind: "heading", depth: 1, runs: [run("Plan")] }, 0),
+    entry({ kind: "text", runs: [run("Needle here.")] }, 2),
+    entry({ kind: "heading", depth: 1, runs: [run("Other")] }, 4),
+    entry({ kind: "text", runs: [run("A needle outside.")] }, 6),
+  ];
+  renderPanel();
+  fireEvent.press(await screen.findByLabelText("Collapse section Plan"));
+  expect(screen.queryByText("Needle")).toBeNull();
+
+  act(() => mockFindShortcut.current());
+  fireEvent.changeText(screen.getByLabelText("Find in document"), "needle");
+
+  expect(screen.getByText("Needle")).toBeTruthy();
+  expect(screen.getByLabelText("Collapse section Plan")).toBeTruthy();
+
+  fireEvent.press(screen.getByLabelText("Next match"));
+
+  expect(screen.queryByText("Needle")).toBeNull();
+  expect(screen.getByLabelText("Expand section Plan")).toBeTruthy();
+
+  fireEvent.changeText(screen.getByLabelText("Find in document"), "plan");
+
+  expect(screen.getByText("1 of 1")).toBeTruthy();
+  expect(screen.getByLabelText("Expand section Plan")).toBeTruthy();
+});
+
+test("matches mark the text they're in, even after characters whose lowercase is longer", async () => {
+  mockEntries.current = [entry({ kind: "text", runs: [run("İstanbul ships.")] }, 0)];
+  renderPanel();
+  await screen.findByText("İstanbul ships.");
+
+  act(() => mockFindShortcut.current());
+  fireEvent.changeText(screen.getByLabelText("Find in document"), "SHIP");
+
+  expect(screen.getByText("ship")).toBeTruthy();
+});
+
 test("links take Paseo's link color, without an underline", async () => {
   renderPanel();
 
@@ -570,6 +660,18 @@ function entry(block: MarkdownEntry["block"], line: number): MarkdownEntry {
 
 function run(text: string): MarkdownRun {
   return { text, strong: false, em: false, code: false, strike: false, href: null, image: false, change: null };
+}
+
+const CURRENT = "#aaaa00";
+const OTHER = "rgba(170, 170, 0, 0.35)";
+
+/** The fills of the find marks, in document order. */
+function matchFills(): unknown[] {
+  const root = screen.UNSAFE_root;
+  return root
+    .findAll((node: typeof root) => node.type === "Text" && typeof node.props.children === "string")
+    .map((node: typeof root): unknown => StyleSheet.flatten(node.props.style)?.backgroundColor)
+    .filter((fill: unknown) => fill === CURRENT || fill === OTHER);
 }
 
 /** The fill of the table cell holding `text`, its first appearance. */
