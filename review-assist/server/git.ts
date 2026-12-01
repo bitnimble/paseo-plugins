@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { imageType } from "../kit/server/images";
 import { repoRoot } from "../kit/server/repo";
 import { type DiffFile, type FileFacts, parseDiff } from "../kit/shared/diff";
 import type { DiffMode } from "../kit/shared/protocol";
@@ -23,17 +24,6 @@ const BLOB_PREFIX = /^[0-9a-f]{7,64}$/;
 const MAX_BLOB_BYTES = 8 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
 const LFS_POINTER = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n(?:.*\n)*?size (\d+)\n/;
-const IMAGE_TYPES: Readonly<Record<string, string>> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".avif": "image/avif",
-  ".bmp": "image/bmp",
-  ".ico": "image/x-icon",
-  ".svg": "image/svg+xml",
-};
 
 const STABLE_OUTPUT = [
   "-c",
@@ -167,7 +157,7 @@ export async function previewBlob(
       env: { ...process.env, GIT_LFS_SKIP_SMUDGE: "0" },
     });
   }
-  const mime = IMAGE_TYPES[extname(path).toLowerCase()];
+  const mime = imageType(path);
   if (mime != null) {
     return { status: "image", uri: `data:${mime};base64,${bytes.toString("base64")}`, bytes: bytes.length };
   }

@@ -251,6 +251,13 @@ export const markdownRpc = definePackedRpc({
   output: markdownOutcomeSchema,
 });
 
+/** An image file on the daemon host, by its absolute path, as a data URI. */
+export const imageRpc = defineRpc({
+  name: "review.image",
+  input: z.object({ path: z.string() }),
+  output: z.object({ uri: z.string() }),
+});
+
 /** A file seen as one section showed it, which lapses once that part of the diff changes. */
 const viewedMarkSchema = z.object({ path: z.string(), fingerprint: z.string() });
 export type ViewedMark = z.infer<typeof viewedMarkSchema>;

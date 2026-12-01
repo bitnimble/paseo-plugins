@@ -8,7 +8,10 @@ Open a `.md` or `.markdown` file, then pick **Open with → Markdown review**. T
 with headings, lists, quotes, code blocks and tables. Code blocks are colored by their fence's
 language, including SQL, shell and others Paseo's highlighter lacks, and a `mermaid` block is drawn
 as its diagram: any kind mermaid draws, from flowcharts and sequence diagrams to mindmaps, Gantt
-charts and pies. A link to another markdown document opens it in place, with **Back** in the
+charts and pies. Images show from the web or from files beside the document, up to 4 MB. The arrow
+beside a heading folds its section away, up to the next heading as high, and an image, a diagram,
+or a code block or table of six or more lines or rows, folds to a one-line summary under the arrow
+above it; comments in what's folded stay showing. A link to another markdown document opens it in place, with **Back** in the
 toolbar to return; web links open in the browser.
 
 Hover a block, or a line of a code block or row of a table, and press **+** to comment on the lines

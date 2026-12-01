@@ -1,10 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { openExternalUrl } from "@getpaseo/plugin/client";
+import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type GestureResponderEvent,
+  Image,
   Pressable,
   type StyleProp,
   StyleSheet,
@@ -16,11 +17,13 @@ import {
 import type { FileBlock } from "../shared/blocks";
 import { messageOf } from "../shared/errors";
 import { hashText } from "../shared/hash";
+import { linkedPath } from "../shared/paths";
 import {
   type MarkdownBlock,
   type MarkdownEntry,
   type MarkdownOutcome,
   type MarkdownRun,
+  imageRpc,
   markdownRpc,
 } from "../shared/protocol";
 import { type BlockSides, type SideLine, blockSides } from "../shared/sides";
@@ -36,10 +39,11 @@ import {
   inScope,
 } from "./comments";
 import type { FileText } from "./file-text";
+import { useImageSize } from "./image-size";
 import { MermaidDiagram } from "./mermaid-view";
 import { usePackedRpc } from "./packed";
 import { type Anchor, type Cell, type Link, type MenuItem, type MenuSection, type RowTouch, RowTouchContext, SELECTABLE_FIELDS, SelectableText, TouchMenu } from "./markdown-touch";
-import { CODE_SURFACE, IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, tint } from "./palette";
+import { CODE_SURFACE, IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, linkColor, tint } from "./palette";
 import { type SyntaxPalette, coloredTokens, useSyntaxPalette } from "./syntax-colors";
 import { hasMouse, selectedTextIn } from "./web";
 
@@ -54,10 +58,13 @@ const ENTRY_PADDING = 4;
 const HEADING_GAP = 4;
 const TABLE_CELL_PADDING = 4;
 const TAP_AFTER_SELECTION_MS = 400;
+const MIN_FOLDABLE_ROWS = 6;
+const MAX_IMAGE_HEIGHT = 320;
+const REMOTE_IMAGE = /^(https?|data):/i;
 
 type Row =
   | { readonly kind: "entry"; readonly entry: MarkdownEntry; readonly index: number }
-  | { readonly kind: "hidden"; readonly count: number; readonly run: number };
+  | { readonly kind: "hidden"; readonly from: number; readonly count: number; readonly run: number };
 
 type MarkdownStyles = ReturnType<typeof createStyles>;
 type CodeBlock = Extract<MarkdownBlock, { kind: "code" }>;
@@ -73,6 +80,12 @@ export type LinkOpener = (href: string) => (() => void) | null;
 
 export const openExternalLink: LinkOpener = (href) =>
   /^https?:\/\//i.test(href) ? () => void openExternalUrl(href) : null;
+
+/** Where the document is on the daemon host, which its relative image paths start from. */
+export interface DocumentLocation {
+  readonly path: string;
+  readonly root: string;
+}
 
 interface Gutter {
   readonly mouse: boolean;
@@ -117,6 +130,7 @@ export function MarkdownBody({
   noteStyle,
   fallback,
   linkOpener,
+  location,
 }: {
   block: FileBlock;
   text: FileText;
@@ -126,6 +140,7 @@ export function MarkdownBody({
   noteStyle: TextStyle;
   fallback: ReactNode;
   linkOpener: LinkOpener;
+  location: DocumentLocation;
 }) {
   // The file's previous text, standing in while its new one loads, doesn't match the new hunks.
   const current = text.status === "ready" && !text.previous ? text.text : null;
@@ -160,6 +175,7 @@ export function MarkdownBody({
       comments={comments}
       view={view}
       linkOpener={linkOpener}
+      location={location}
     />
   );
 }
@@ -190,6 +206,7 @@ function MarkdownEntries({
   comments,
   view,
   linkOpener,
+  location,
 }: {
   theme: PluginTheme;
   block: FileBlock;
@@ -198,10 +215,15 @@ function MarkdownEntries({
   comments: FileComments;
   view: MarkdownView;
   linkOpener: LinkOpener;
+  location: DocumentLocation;
 }) {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const palette = useSyntaxPalette(theme);
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const keys = useMemo(() => entryKeys(entries), [entries]);
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(new Set());
+  const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(new Set());
+  const expanded = indicesOf(keys, expandedKeys);
+  const collapsed = indicesOf(keys, collapsedKeys);
   const placement = useMemo(() => placeCards(fileCards(comments), entries, sides), [comments, entries, sides]);
   const pinned = useMemo(() => new Set([...placement.byEntry.keys(), ...placement.byRow.keys()]), [placement]);
   const scope = draftScope(block.file, comments.draft, [sides.original.lines, sides.modified.lines]);
@@ -323,37 +345,60 @@ function MarkdownEntries({
       widenHint={SELECTABLE_FIELDS ? "Tap another block to widen" : "Long-press another block to widen"}
     />
   );
+  const toggle = (index: number) =>
+    setCollapsedKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(keys[index])) next.add(keys[index]);
+      return next;
+    });
+  const cardsOf = (index: number): Card[] => [
+    ...[...(placement.byRow.get(index)?.values() ?? [])].flat(),
+    ...(placement.byEntry.get(index) ?? []),
+  ];
+  const hidden = hiddenBySections(entries, collapsed);
   return (
     <View style={styles.document}>
-      {rowsOf(entries, view === "diff" ? expanded : null, pinned).map((row) =>
-        row.kind === "entry" ? (
-          <Fragment key={row.index}>
-            <EntryView
-              theme={theme}
-              styles={styles}
-              palette={palette}
-              entry={row.entry}
-              gutter={gutter}
-              linkOpener={linkOpener}
-              rowCards={placement.byRow.get(row.index) ?? null}
-              slot={slot}
-            />
-            {(placement.byEntry.get(row.index) ?? []).map(slot)}
-          </Fragment>
-        ) : (
+      {rowsOf(entries, view === "diff" ? expanded : null, pinned).map((row) => {
+        if (row.kind === "entry") {
+          if (hidden.has(row.index)) return null;
+          const end = sectionEnd(entries, row.index);
+          const folded = collapsed.has(row.index);
+          return (
+            <Fragment key={row.index}>
+              <EntryView
+                theme={theme}
+                styles={styles}
+                palette={palette}
+                entry={row.entry}
+                gutter={gutter}
+                linkOpener={linkOpener}
+                location={location}
+                rowCards={placement.byRow.get(row.index) ?? null}
+                slot={slot}
+                folded={folded}
+                sectionSize={end - row.index - 1}
+                onToggle={() => toggle(row.index)}
+              />
+              {(placement.byEntry.get(row.index) ?? []).map(slot)}
+              {folded ? range(row.index + 1, end).flatMap(cardsOf).map(slot) : null}
+            </Fragment>
+          );
+        }
+        if (range(row.from, row.from + row.count).every((index) => hidden.has(index))) return null;
+        return (
           <Pressable
             key={`hidden:${row.run}`}
             accessibilityRole="button"
             style={styles.hidden}
-            onPress={() => setExpanded((runs) => new Set(runs).add(row.run))}
+            onPress={() => setExpandedKeys((runs) => new Set(runs).add(keys[row.run]))}
           >
             <Icon name="ChevronsUpDown" size={12} color={theme.colors.foregroundMuted} />
             <Text style={styles.hiddenLabel}>
               {row.count === 1 ? "1 unchanged block" : `${row.count} unchanged blocks`}
             </Text>
           </Pressable>
-        ),
-      )}
+        );
+      })}
       <UnplacedCards theme={theme} block={block} cards={placement.unplaced} comments={comments} />
     </View>
   );
@@ -420,6 +465,70 @@ function placeCards(cards: readonly Card[], entries: readonly MarkdownEntry[], s
   }
 }
 
+/** Past the last entry of the section a heading at `index` starts: up to the next heading as high or higher. */
+function sectionEnd(entries: readonly MarkdownEntry[], index: number): number {
+  const { block } = entries[index];
+  if (block.kind !== "heading") return index + 1;
+  const next = entries.findIndex(
+    (entry, at) => at > index && entry.block.kind === "heading" && entry.block.depth <= block.depth,
+  );
+  return next < 0 ? entries.length : next;
+}
+
+function hiddenBySections(entries: readonly MarkdownEntry[], collapsed: ReadonlySet<number>): Set<number> {
+  const hidden = new Set<number>();
+  for (const index of collapsed) {
+    if (entries[index]?.block.kind === "heading") range(index + 1, sectionEnd(entries, index)).forEach((at) => hidden.add(at));
+  }
+  return hidden;
+}
+
+/** Each entry by its kind and text, numbered among those alike, so folds stay on their block as the file changes. */
+function entryKeys(entries: readonly MarkdownEntry[]): string[] {
+  const seen = new Map<string, number>();
+  return entries.map(({ block }) => {
+    const key = `${block.kind}:${hashText(blockText(block))}`;
+    const count = seen.get(key) ?? 0;
+    seen.set(key, count + 1);
+    return `${key}:${count}`;
+  });
+}
+
+function blockText(block: MarkdownBlock): string {
+  switch (block.kind) {
+    case "heading":
+    case "text":
+      return runsText(block.runs);
+    case "code":
+      return block.lines.map(({ text }) => text).join("\n");
+    case "table":
+      return block.rows.map(({ cells }) => cells.map(runsText).join("|")).join("\n");
+    case "rule":
+      return "";
+  }
+}
+
+function indicesOf(keys: readonly string[], chosen: ReadonlySet<string>): Set<number> {
+  return new Set(range(0, keys.length).filter((index) => chosen.has(keys[index])));
+}
+
+function range(from: number, to: number): number[] {
+  return Array.from({ length: Math.max(0, to - from) }, (_, k) => from + k);
+}
+
+/** What a block large enough to fold is called, and how much of it there is; null for one too small. */
+function foldable(block: MarkdownBlock): { what: string; size: string } | null {
+  if (block.kind === "code" && isMermaid(block)) return { what: "diagram", size: "mermaid diagram" };
+  const images = block.kind === "text" ? block.runs.filter(isShownImage) : [];
+  if (images.length === 1) return { what: "image", size: images[0].text === "" ? "image" : `image · ${images[0].text}` };
+  if (images.length > 1) return { what: "images", size: `${images.length} images` };
+  if (block.kind === "code" && block.lines.length >= MIN_FOLDABLE_ROWS) {
+    return { what: "code block", size: `${block.language ?? "code"} · ${block.lines.length} lines` };
+  }
+  const bodyRows = block.kind === "table" ? block.rows.filter(({ header }) => !header).length : 0;
+  return bodyRows >= MIN_FOLDABLE_ROWS ? { what: "table", size: `table · ${bodyRows} rows` } : null;
+}
+
 /** Long runs of unchanged blocks folded down to the few beside each change, until expanded or commented on; null `expanded` folds none. */
 function rowsOf(
   entries: readonly MarkdownEntry[],
@@ -442,7 +551,7 @@ function rowsOf(
       show(start, end);
     } else {
       show(start, hideFrom);
-      rows.push({ kind: "hidden", count: hideTo - hideFrom, run: start });
+      rows.push({ kind: "hidden", from: hideFrom, count: hideTo - hideFrom, run: start });
       show(hideTo, end);
     }
     start = end;
@@ -457,8 +566,12 @@ function EntryView({
   entry,
   gutter,
   linkOpener,
+  location,
   rowCards,
   slot,
+  folded,
+  sectionSize,
+  onToggle,
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
@@ -466,8 +579,13 @@ function EntryView({
   entry: MarkdownEntry;
   gutter: Gutter;
   linkOpener: LinkOpener;
+  location: DocumentLocation;
   rowCards: ReadonlyMap<number, Card[]> | null;
   slot(card: Card): ReactNode;
+  folded: boolean;
+  /** The blocks under a heading, up to the next heading as high. */
+  sectionSize: number;
+  onToggle(): void;
 }) {
   const { colors } = theme;
   const { change, block } = entry;
@@ -482,9 +600,36 @@ function EntryView({
   const fill = change === "added" || change === "removed" ? changeTint(theme, change, "block") : undefined;
   const spans = rowSpans(entry);
   const container = [styles.entry, { borderLeftColor: bar, backgroundColor: fill }];
-  if (spans == null || (block.kind !== "code" && block.kind !== "table")) {
+  const fold = foldable(block);
+  const foldHeader =
+    fold == null ? null : (
+      <View style={[styles.row, styles.firstRow, folded && styles.lastRow]}>
+        <View style={styles.gutter} />
+        <View style={styles.fill}>
+          {framed(
+            styles,
+            entry,
+            true,
+            <FoldToggle theme={theme} styles={styles} folded={folded} what={fold.what} label={fold.size} onPress={onToggle} />,
+          )}
+        </View>
+      </View>
+    );
+  if (fold != null && folded) {
     return (
       <View style={container}>
+        {foldHeader}
+        {[...(rowCards?.values() ?? [])].flat().map(slot)}
+      </View>
+    );
+  }
+  if (spans == null || (block.kind !== "code" && block.kind !== "table")) {
+    const content = (
+      <BlockView theme={theme} styles={styles} palette={palette} block={block} linkOpener={linkOpener} location={location} />
+    );
+    return (
+      <View style={container}>
+        {foldHeader}
         <CommentRow
           theme={theme}
           styles={styles}
@@ -493,7 +638,26 @@ function EntryView({
           firstLine={firstLine(block)}
           style={styles.blockRow}
         >
-          {framed(styles, entry, true, <BlockView theme={theme} styles={styles} palette={palette} block={block} linkOpener={linkOpener} />)}
+          {framed(
+            styles,
+            entry,
+            fold == null,
+            block.kind === "heading" && sectionSize > 0 ? (
+              <View style={styles.section}>
+                <View style={styles.fill}>{content}</View>
+                <FoldToggle
+                  theme={theme}
+                  styles={styles}
+                  folded={folded}
+                  what={`section ${runsText(block.runs).trim()}`}
+                  label={folded ? (sectionSize === 1 ? "1 block" : `${sectionSize} blocks`) : null}
+                  onPress={onToggle}
+                />
+              </View>
+            ) : (
+              content
+            ),
+          )}
         </CommentRow>
       </View>
     );
@@ -522,8 +686,10 @@ function EntryView({
         />
       </View>
     );
+  const first = (row: number) => fold == null && row === 0;
   return (
     <View style={container}>
+      {foldHeader}
       {spans.map((span, row) => {
         const top = row === 0 || breaksAfter(row - 1);
         return (
@@ -539,15 +705,45 @@ function EntryView({
                   : { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: TEXT_LINE }
               }
               markedCell={markedCell(row) != null}
-              style={[row === 0 && styles.firstRow, row === last && styles.lastRow]}
+              style={[first(row) && styles.firstRow, row === last && styles.lastRow]}
             >
-              {framed(styles, entry, row === 0, rowView(row, top, breaksAfter(row)))}
+              {framed(styles, entry, first(row), rowView(row, top, breaksAfter(row)))}
             </CommentRow>
             {(rowCards?.get(row) ?? []).map(slot)}
           </Fragment>
         );
       })}
     </View>
+  );
+}
+
+function FoldToggle({
+  theme,
+  styles,
+  folded,
+  what,
+  label,
+  onPress,
+}: {
+  theme: PluginTheme;
+  styles: MarkdownStyles;
+  folded: boolean;
+  what: string;
+  label: string | null;
+  onPress(): void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${folded ? "Expand" : "Collapse"} ${what}`}
+      accessibilityState={{ expanded: !folded }}
+      hitSlop={6}
+      onPress={onPress}
+      style={styles.toggle}
+    >
+      <Icon name={folded ? "ChevronRight" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
+      {label == null ? null : <Text style={styles.toggleLabel}>{label}</Text>}
+    </Pressable>
   );
 }
 
@@ -706,21 +902,37 @@ function BlockView({
   palette,
   block,
   linkOpener,
+  location,
 }: {
   theme: PluginTheme;
   styles: MarkdownStyles;
   palette: SyntaxPalette | null;
   block: MarkdownBlock;
   linkOpener: LinkOpener;
+  location: DocumentLocation;
 }) {
   switch (block.kind) {
     case "heading": {
       const fontSize = headingSize(block.depth);
       const size = { fontSize, lineHeight: headingLineHeight(fontSize) };
-      return <Runs theme={theme} style={[styles.heading, size]} runs={block.runs} linkOpener={linkOpener} />;
+      return <Runs theme={theme} styles={styles} style={[styles.heading, size]} runs={block.runs} linkOpener={linkOpener} />;
     }
-    case "text":
-      return <Runs theme={theme} style={styles.text} runs={block.runs} linkOpener={linkOpener} />;
+    case "text": {
+      const images = block.runs.filter(isShownImage);
+      const words = block.runs.filter((run) => !isShownImage(run));
+      const text = <Runs theme={theme} styles={styles} style={styles.text} runs={words} linkOpener={linkOpener} />;
+      if (images.length === 0) return text;
+      return (
+        <View style={styles.figure}>
+          {runsText(words).trim() === "" ? null : text}
+          <View style={styles.images}>
+            {images.map((run, index) => (
+              <MarkdownImage key={index} theme={theme} styles={styles} run={run} location={location} />
+            ))}
+          </View>
+        </View>
+      );
+    }
     case "code": {
       const code = <CodeView theme={theme} styles={styles} palette={palette} block={block} />;
       if (!isMermaid(block)) return code;
@@ -759,6 +971,60 @@ function BlockView({
   }
 }
 
+function MarkdownImage({
+  theme,
+  styles,
+  run,
+  location,
+}: {
+  theme: PluginTheme;
+  styles: MarkdownStyles;
+  run: MarkdownRun;
+  location: DocumentLocation;
+}) {
+  const source = useImageUri(run.href, location);
+  const measured = useImageSize(source.uri);
+  const name = run.text === "" ? (run.href ?? "image") : run.text;
+  const failed = measured === "failed" || (measured != null && (measured.width === 0 || measured.height === 0));
+  const problem = source.error ?? (failed ? "can't be shown" : null);
+  if (problem != null) return <Text style={styles.note}>{`Image ${name}: ${problem}`}</Text>;
+  if (measured == null || measured === "failed") return <Text style={styles.note}>{`Loading image ${name}…`}</Text>;
+  const { width, height } = measured;
+  return (
+    <Image
+      accessibilityLabel={name}
+      source={{ uri: source.uri ?? undefined }}
+      resizeMode="contain"
+      style={[
+        styles.image,
+        { width: Math.min(width, (MAX_IMAGE_HEIGHT * width) / height), aspectRatio: width / height },
+        run.change === "added" && { borderWidth: 2, borderColor: theme.colors.statusSuccess },
+      ]}
+    />
+  );
+}
+
+/** A removed image's file is gone or replaced, so it stays a struck-through mention in the text. */
+function isShownImage(run: MarkdownRun): boolean {
+  return run.image && run.change !== "removed";
+}
+
+/** A relative source is read from the daemon host; one from the web, or inline data, is used as is. */
+function useImageUri(src: string | null, location: DocumentLocation): { uri: string | null; error: string | null } {
+  const read = useRpc(imageRpc);
+  const remote = src != null && REMOTE_IMAGE.test(src);
+  const path = src == null || remote ? null : linkedPath(location.path, location.root, src);
+  const query = useQuery({
+    queryKey: ["review-image", path],
+    queryFn: () => read({ path: path ?? "" }),
+    enabled: path != null,
+    retry: false,
+  });
+  if (remote) return { uri: src, error: null };
+  if (path == null) return { uri: null, error: "not a file or web address" };
+  return { uri: query.data?.uri ?? null, error: query.error == null ? null : messageOf(query.error) };
+}
+
 function TableRowView({
   theme,
   styles,
@@ -791,6 +1057,7 @@ function TableRowView({
             <Runs
               cell={index}
               theme={theme}
+              styles={styles}
               style={[
                 styles.text,
                 row.header && styles.strong,
@@ -864,12 +1131,14 @@ function CodeLineView({
 
 function Runs({
   theme,
+  styles,
   style,
   runs,
   linkOpener,
   cell = null,
 }: {
   theme: PluginTheme;
+  styles: MarkdownStyles;
   style: StyleProp<TextStyle>;
   runs: readonly MarkdownRun[];
   linkOpener: LinkOpener;
@@ -900,9 +1169,8 @@ function Runs({
                     fontWeight: run.strong ? "700" : undefined,
                     fontStyle: run.em || run.image ? "italic" : undefined,
                     fontFamily: run.code ? MONOSPACE : undefined,
-                    color: run.image ? colors.foregroundMuted : run.href != null ? colors.accent : undefined,
-                    textDecorationLine:
-                      run.strike || run.change === "removed" ? "line-through" : open != null ? "underline" : undefined,
+                    color: run.image ? colors.foregroundMuted : run.href != null ? styles.link.color : undefined,
+                    textDecorationLine: run.strike || run.change === "removed" ? "line-through" : undefined,
                     backgroundColor:
                       changeTint(theme, run.change, "mark") ?? (run.code ? colors.surface2 : undefined),
                   }}
@@ -986,5 +1254,12 @@ function createStyles(theme: PluginTheme) {
     note: { fontSize: 12, lineHeight: 18, color: colors.foregroundMuted },
     hidden: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, paddingVertical: 6 },
     hiddenLabel: { fontSize: 12, color: colors.foregroundMuted },
+    section: { flexDirection: "row", alignItems: "center", gap: 8 },
+    link: { color: linkColor(theme) },
+    figure: { gap: 6 },
+    images: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+    image: { maxWidth: "100%", borderRadius: 8 },
+    toggle: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 2 },
+    toggleLabel: { fontSize: 12, lineHeight: CODE_LINE, color: colors.foregroundMuted },
   });
 }

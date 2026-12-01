@@ -130,6 +130,7 @@ function MarkdownReview({ file, theme, workspaceId }: PluginFilePanelProps) {
                 noteStyle={note}
                 fallback={null}
                 linkOpener={linkOpener}
+                location={{ path: shownPath, root: document.root }}
               />
             </CentreAboveKeyboard.Provider>
           </ScrollLock.Provider>

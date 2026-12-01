@@ -1,9 +1,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Image, Pressable, Text, type TextStyle, View } from "react-native";
 import { Button } from "../kit/client/controls";
+import { useImageSize } from "../kit/client/image-size";
 import { formatBytes } from "../kit/client/palette";
 import type { DiffFile } from "../kit/shared/diff";
 import { messageOf } from "../kit/shared/errors";
@@ -172,23 +173,4 @@ function useBlob(
   if (query.data != null) return query.data;
   if (query.error != null) return { status: "failed", error: messageOf(query.error) };
   return enabled ? { status: "loading" } : { status: "idle" };
-}
-
-type ImageSize = { width: number; height: number } | "failed";
-
-function useImageSize(uri: string | null): ImageSize | null {
-  const [measured, setMeasured] = useState<{ uri: string; size: ImageSize } | null>(null);
-  useEffect(() => {
-    if (uri == null) return;
-    let live = true;
-    Image.getSize(
-      uri,
-      (width, height) => live && setMeasured({ uri, size: { width, height } }),
-      () => live && setMeasured({ uri, size: "failed" }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [uri]);
-  return measured != null && measured.uri === uri ? measured.size : null;
 }

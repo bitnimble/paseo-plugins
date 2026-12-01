@@ -1,6 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   agentsRpc,
+  imageRpc,
   markdownRpc,
   mermaidDrawRpc,
   mermaidRpc,
@@ -13,6 +14,7 @@ import {
 } from "../shared/protocol";
 import { submitReview, workspaceAgents } from "./agents";
 import { syntaxPalette } from "./highlight";
+import { readImage } from "./images";
 import { markdownDiff } from "./markdown";
 import { MermaidRenderer } from "./mermaid/renderer";
 import { handlePacked } from "./packed";
@@ -37,6 +39,7 @@ export function handleReviews(
   handlePacked(server, mermaidRpc, (input) => mermaid.draw({ kind: "diff", ...input }));
   handlePacked(server, mermaidDrawRpc, (input) => mermaid.draw({ kind: "draw", ...input }));
   server.handle(paletteRpc, ({ scheme }) => ({ colors: syntaxPalette(scheme) }));
+  server.handle(imageRpc, ({ path }) => readImage(path));
   server.handle(updateStatusRpc, () => updates.status());
   server.handle(updateRpc, () => {
     updates.install();

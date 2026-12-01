@@ -2,8 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { beforeEach, expect, jest, test } from "@jest/globals";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Modal, StyleSheet } from "react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { Image, Modal, StyleSheet } from "react-native";
 import { ZoomableImage } from "../kit/client/zoomable-image";
 import {
   type DraftComment,
@@ -23,6 +23,7 @@ const mockState: { current: ReviewState } = { current: { viewed: [], comments: [
 const mockChanges: StateChange[] = [];
 const mockReads: string[] = [];
 const mockOpened: string[] = [];
+const mockImages: string[] = [];
 const mockMouse = { current: false };
 const mockSelection: { current: string | null } = { current: null };
 const mockEntries: { current: MarkdownEntry[] | null } = { current: null };
@@ -38,6 +39,11 @@ const mockHandlers: Record<string, (input: never) => Promise<unknown>> = {
   "review.markdown": async () => ({ status: "ready", entries: mockEntries.current ?? ENTRIES }),
   "review.state": async () => mockState.current,
   "review.palette": async () => ({ colors: { keyword: "#c678dd" } }),
+  "review.image": async ({ path }: { path: string }) => {
+    mockImages.push(path);
+    if (path.endsWith("missing.png")) throw new Error("No such file");
+    return { uri: "data:image/png;base64,AQID" };
+  },
   "review.mermaid.draw": async () => ({ status: "ready", uri: "data:image/png;base64,", width: 40, height: 20, truncated: false }),
   "review.state-change": async ({ change }: { change: StateChange }) => {
     mockChanges.push(change);
@@ -121,16 +127,20 @@ beforeEach(() => {
   mockChanges.length = 0;
   mockReads.length = 0;
   mockOpened.length = 0;
+  mockImages.length = 0;
   mockMouse.current = false;
   mockSelection.current = null;
   mockEntries.current = null;
 });
 
+let queryClient = new QueryClient();
+
 function renderPanel(): void {
   const file = { path: "/repo/docs/plan.md", name: "plan.md" };
   const props = { file, theme, workspaceId: "w" } as unknown as PluginFilePanelProps;
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } })}>
+    <QueryClientProvider client={queryClient}>
       <MarkdownReviewPanel {...props} />
     </QueryClientProvider>,
   );
@@ -402,6 +412,109 @@ test("tapping a block lists its links; a markdown one opens in place, Back retra
   fireEvent.press(await screen.findByLabelText("Back"));
   await waitFor(() => expect(screen.queryByLabelText("Back")).toBeNull());
   expect(screen.getByText("Ship it.")).toBeTruthy();
+});
+
+test("a heading folds its section away, leaving the section's comments showing", async () => {
+  mockState.current = { viewed: [], comments: [saved(6, "On the const.")] };
+  renderPanel();
+
+  fireEvent.press(await screen.findByLabelText("Collapse section Plan"));
+
+  expect(screen.queryByText("Ship it.")).toBeNull();
+  expect(screen.queryByText("cell")).toBeNull();
+  expect(screen.getByText("4 blocks")).toBeTruthy();
+  expect(screen.getByText("On the const.")).toBeTruthy();
+
+  fireEvent.press(screen.getByLabelText("Expand section Plan"));
+
+  expect(screen.getByText("Ship it.")).toBeTruthy();
+  expect(screen.queryByText("4 blocks")).toBeNull();
+});
+
+test("large code blocks, tables and diagrams fold to a summary, keeping their comments; small ones don't fold", async () => {
+  const lines = Array.from({ length: 6 }, (_, at) => ({ text: `line${at}`, change: null, tokens: null, line: 4 + at }));
+  const rows = Array.from({ length: 7 }, (_, at) => ({ header: at === 0, cells: [[run(`row${at}`)]], change: null, line: 4 + at }));
+  mockEntries.current = [
+    entry({ kind: "code", language: "sql", lines }, 3),
+    entry({ kind: "table", columns: [{ align: null, change: null }], rows }, 3),
+    entry({ kind: "code", language: null, lines: lines.slice(0, 5) }, 3),
+    ENTRIES[3],
+  ];
+  mockState.current = { viewed: [], comments: [saved(6, "On line two.")] };
+  renderPanel();
+
+  fireEvent.press(await screen.findByLabelText("Collapse code block"));
+  fireEvent.press(screen.getByLabelText("Collapse table"));
+  fireEvent.press(screen.getByLabelText("Collapse diagram"));
+
+  expect(screen.getByText("sql · 6 lines")).toBeTruthy();
+  expect(screen.getByText("table · 6 rows")).toBeTruthy();
+  expect(screen.getByText("mermaid diagram")).toBeTruthy();
+  const rendered = JSON.stringify(screen.toJSON());
+  expect(rendered).not.toContain('"line5"');
+  expect(rendered.split('"line4"')).toHaveLength(2);
+  expect(screen.queryByText("row6")).toBeNull();
+  expect(screen.queryByLabelText("Diagram")).toBeNull();
+  expect(screen.getByText("On line two.")).toBeTruthy();
+  expect(screen.queryByLabelText("Collapse code block")).toBeNull();
+
+  fireEvent.press(screen.getByLabelText("Expand table"));
+
+  expect(screen.getByText("row6")).toBeTruthy();
+});
+
+test("a fold stays on its block when the blocks before it change", async () => {
+  renderPanel();
+
+  fireEvent.press(await screen.findByLabelText("Collapse diagram"));
+  mockEntries.current = [entry({ kind: "text", runs: [run("Intro.")] }, 0), ...ENTRIES];
+  await act(() => queryClient.invalidateQueries());
+
+  await screen.findByText("Intro.");
+  expect(screen.getByLabelText("Expand diagram")).toBeTruthy();
+  expect(screen.getByLabelText("Collapse section Plan")).toBeTruthy();
+});
+
+test("images show from beside the document or the web, and fold away; a removed or missing one is named instead", async () => {
+  const getSize = jest.spyOn(Image, "getSize").mockImplementation((_uri, success) => success(40, 20));
+  const image = (alt: string, src: string): MarkdownRun => ({ ...run(alt), href: src, image: true });
+  mockEntries.current = [
+    entry(
+      {
+        kind: "text",
+        runs: [
+          image("Local", "img/a%20b.png"),
+          image("Remote", "https://x.test/b.png"),
+          { ...image("Old", "img/old.png"), change: "removed" },
+        ],
+      },
+      0,
+    ),
+    entry({ kind: "text", runs: [image("Gone", "img/missing.png")] }, 2),
+  ];
+  renderPanel();
+
+  const local = await screen.findByLabelText("Local");
+  expect(local.props.source).toEqual({ uri: "data:image/png;base64,AQID" });
+  expect(screen.getByLabelText("Remote").props.source).toEqual({ uri: "https://x.test/b.png" });
+  expect(screen.queryByLabelText("Old")).toBeNull();
+  expect(screen.getByText("(image: Old)")).toBeTruthy();
+  expect(await screen.findByText("Image Gone: No such file")).toBeTruthy();
+  expect(mockImages).toEqual(["/repo/docs/img/a b.png", "/repo/docs/img/missing.png"]);
+
+  fireEvent.press(screen.getByLabelText("Collapse images"));
+
+  expect(screen.getByText("2 images")).toBeTruthy();
+  expect(screen.queryByLabelText("Local")).toBeNull();
+  getSize.mockRestore();
+});
+
+test("links take Paseo's link color, without an underline", async () => {
+  renderPanel();
+
+  const style = StyleSheet.flatten((await screen.findByText("Next")).props.style);
+  expect(style.color).toBe("#7a9cff");
+  expect(style.textDecorationLine).toBeUndefined();
 });
 
 function entry(block: MarkdownEntry["block"], line: number): MarkdownEntry {

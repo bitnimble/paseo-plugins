@@ -105,6 +105,10 @@ shows them all. A change only to how the source is written, such as `*` for `_`,
 text diff. Code blocks are colored by their fence's language, including SQL, shell and others
 Paseo's highlighter lacks, and a `mermaid` block is drawn as its diagram, any kind mermaid draws,
 with a changed flowchart or class diagram's changes painted over it. Web links open in the browser.
+Images show from the web or from the working tree, up to 4 MB, an added one edged green; a removed one
+is named, struck out. The arrow beside a heading folds its section away, up to the next heading as high, and an
+image, a diagram, or a code block or table of six or more lines or rows, folds to a one-line summary
+under the arrow above it; comments in what's folded stay showing.
 
 Comments work in the visual view too: hover a block, or a line of a code block or row of a table,
 and press **+** to comment on the lines it is written on. Drag the **+** over the blocks below or

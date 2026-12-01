@@ -205,6 +205,7 @@ export const FileBlockView = memo(function FileBlockView({
           noteStyle={styles.note}
           fallback={textBody()}
           linkOpener={openExternalLink}
+          location={{ path: `${source.root}/${file.path}`, root: source.root }}
         />
       );
     }

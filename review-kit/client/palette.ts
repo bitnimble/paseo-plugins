@@ -37,6 +37,7 @@ export const IN_SCOPE_ALPHA = { fill: 0.1, edge: 0.5 } as const;
 
 const MIN_DARK_SYNTAX_CONTRAST = 3;
 const LIFT_STEPS = 20;
+const DARK_LINK_CONTRAST = 7;
 
 export interface DiffAlpha {
   readonly addLine: number;
@@ -67,12 +68,25 @@ export function legibleSyntax(theme: PluginTheme, palette: RoleColors): RoleColo
   return Object.fromEntries(
     Object.entries(palette).map(([role, color]) => {
       const rgb = parseColor(color);
-      if (rgb == null) return [role, color];
-      let lifted: Rgb = rgb;
-      for (let step = 1; step <= LIFT_STEPS && !legible(lifted); step++) lifted = blend(foreground, step / LIFT_STEPS, rgb);
-      return [role, toHex(lifted).slice(0, 7)];
+      return [role, rgb == null ? color : toHex(lift(rgb, foreground, legible)).slice(0, 7)];
     }),
   );
+}
+
+/** Paseo's own link color, its theme's `accentBright`, which plugins aren't given. */
+export function linkColor(theme: PluginTheme): string {
+  const { colors } = theme;
+  const accent = parseColor(colors.accent);
+  const surface = parseColor(colors.surface0);
+  const foreground = parseColor(colors.foreground);
+  if (!isDark(theme) || accent == null || surface == null || foreground == null) return colors.accent;
+  return toHex(lift(accent, foreground, (color) => contrast(color, surface) >= DARK_LINK_CONTRAST)).slice(0, 7);
+}
+
+function lift(color: Rgb, toward: Rgb, done: (color: Rgb) => boolean): Rgb {
+  let lifted = color;
+  for (let step = 1; step <= LIFT_STEPS && !done(lifted); step++) lifted = blend(toward, step / LIFT_STEPS, color);
+  return lifted;
 }
 
 /** At the strengths of Paseo's own status tints. */
