@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { countByPath } from "../kit/client/comments";
 import { Button, Notice } from "../kit/client/controls";
@@ -275,7 +275,7 @@ function Sections({
   const markSectionViewed = (sectionIndex: number) => {
     if (!sectionViewed[sectionIndex]) setBlocksViewed(blocksBySection[sectionIndex], true);
   };
-  const headingFor = (sectionIndex: number, pager: ReactNode = null) => (
+  const headingFor = (sectionIndex: number) => (
     <SectionHeading
       theme={theme}
       inset={inset}
@@ -284,8 +284,8 @@ function Sections({
       count={count}
       files={blocksBySection[sectionIndex].length}
       viewed={sectionViewed[sectionIndex]}
-      onToggleViewed={() => toggleSectionViewed(sectionIndex)}
-      pager={pager}
+      onPrevious={sectionIndex === 0 ? null : () => go(sectionIndex - 1)}
+      onNext={sectionIndex === count - 1 ? null : () => go(sectionIndex + 1)}
     />
   );
   const trailingFor = (sectionIndex: number) => (
@@ -314,15 +314,11 @@ function Sections({
     markSectionViewed(index);
     if (hasNext) go(index + 1);
   };
-  const previous = (
-    <Button theme={theme} label="Previous" icon="ChevronLeft" disabled={index === 0} onPress={() => go(index - 1)} />
-  );
-  const next = <Button theme={theme} label="Next" icon="ChevronRight" disabled={!hasNext} onPress={() => go(index + 1)} />;
   const footer = (
     <View
       style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 8, padding: inset }}
     >
-      {previous}
+      <Button theme={theme} label="Previous" icon="ChevronLeft" disabled={index === 0} onPress={() => go(index - 1)} />
       {blocks.length === 0 ? null : (
         <Button
           theme={theme}
@@ -333,13 +329,7 @@ function Sections({
           onPress={markCurrentViewed}
         />
       )}
-      {next}
-    </View>
-  );
-  const pager = (
-    <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-      {previous}
-      {next}
+      <Button theme={theme} label="Next" icon="ChevronRight" disabled={!hasNext} onPress={() => go(index + 1)} />
     </View>
   );
 
@@ -425,7 +415,7 @@ function Sections({
             trailing: (blockIndex: number) =>
               sectionOfBlock[blockIndex] === sectionOfBlock[blockIndex + 1] ? null : trailingFor(sectionOfBlock[blockIndex]),
           }
-        : { header: headingFor(index, pager), footer })}
+        : { header: headingFor(index), footer })}
     />
   );
 }
@@ -438,8 +428,8 @@ function SectionHeading({
   count,
   files,
   viewed,
-  onToggleViewed,
-  pager,
+  onPrevious,
+  onNext,
 }: {
   theme: PluginTheme;
   inset: number;
@@ -448,32 +438,33 @@ function SectionHeading({
   count: number;
   files: number;
   viewed: boolean;
-  onToggleViewed(): void;
-  pager: ReactNode;
+  onPrevious: (() => void) | null;
+  onNext: (() => void) | null;
 }) {
   return (
     <View style={{ gap: 6, padding: inset, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>
-      {pager}
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-        Section {index + 1} of {count} · {files} {files === 1 ? "file" : "files"}
-        {viewed ? " · Viewed" : ""}
-      </Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+          Section {index + 1} of {count} · {files} {files === 1 ? "file" : "files"}
+          {viewed ? " · Viewed" : ""}
+        </Text>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Button
+            theme={theme}
+            size="xs"
+            label="Previous"
+            icon="ChevronLeft"
+            disabled={onPrevious == null}
+            onPress={() => onPrevious?.()}
+          />
+          <Button theme={theme} size="xs" label="Next" icon="ChevronRight" disabled={onNext == null} onPress={() => onNext?.()} />
+        </View>
+      </View>
       <Text style={{ color: theme.colors.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>
         {section.title}
       </Text>
       {section.description === "" ? null : (
         <Text style={{ color: theme.colors.foreground, fontSize: 14, lineHeight: 20 }}>{section.description}</Text>
-      )}
-      {files === 0 ? null : (
-        <View style={{ flexDirection: "row" }}>
-          <Button
-            theme={theme}
-            size="xs"
-            icon="Check"
-            label={viewed ? "Mark section unviewed" : "Mark section viewed"}
-            onPress={onToggleViewed}
-          />
-        </View>
       )}
     </View>
   );

@@ -2,6 +2,7 @@ import { expect, jest, test } from "@jest/globals";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import type { View as HostView } from "react-native";
 import { GuidedView } from "../client/guided-view";
 import { parseDiff } from "../kit/shared/diff";
 import type { GuideRecord } from "../shared/protocol";
@@ -14,8 +15,14 @@ jest.mock("../shared/protocol", () => ({ HIGHLIGHT_STYLES: [] }));
 jest.mock("../kit/shared/protocol", () => ({ isDeflated: () => false }));
 jest.mock("../kit/shared/markdown-settings", () => ({ markdownSettings: {} }));
 jest.mock("@getpaseo/plugin/client/ui", () => {
+  const { createElement, forwardRef, useImperativeHandle, useRef } = jest.requireActual<typeof import("react")>("react");
   const { Text, View } = jest.requireActual<typeof import("react-native")>("react-native");
-  return { Icon: () => null, Loading: () => null, TextInput: Text, ScrollView: View };
+  const ScrollView = forwardRef(function ScrollView(props: object, ref) {
+    const host = useRef<HostView>(null);
+    useImperativeHandle(ref, () => Object.assign(host.current ?? {}, { scrollTo: () => undefined }));
+    return createElement(View, { ...props, ref: host });
+  });
+  return { Icon: () => null, Loading: () => null, TextInput: Text, ScrollView };
 });
 
 const theme = {
@@ -68,7 +75,7 @@ const record: GuideRecord = {
   createdAt: "2026-12-02T00:00:00.000Z",
 };
 
-function renderGuide(narrow: boolean, onSection: (index: number) => void): void {
+function renderGuide(narrow: boolean, sections: ViewOptions["sections"], onSection: (index: number) => void): void {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
       <GuidedView
@@ -76,7 +83,7 @@ function renderGuide(narrow: boolean, onSection: (index: number) => void): void 
         narrow={narrow}
         paneShown={false}
         onCloseDrawer={() => undefined}
-        view={view}
+        view={{ ...view, sections }}
         onResizePane={() => undefined}
         fold={null}
         live={{ status: "loading" }}
@@ -95,14 +102,33 @@ function renderGuide(narrow: boolean, onSection: (index: number) => void): void 
   );
 }
 
-test.each([true, false])("each section has Previous and Next at its top as well as beneath it (narrow: %s)", (narrow) => {
+test.each([true, false])(
+  "one at a time, a section has Previous and Next at its top as well as beneath it, and Mark section viewed only beneath (narrow: %s)",
+  (narrow) => {
+    const onSection = jest.fn();
+    renderGuide(narrow, "paged", onSection);
+
+    const nexts = screen.getAllByLabelText("Next");
+    expect(nexts).toHaveLength(2);
+    expect(screen.getAllByLabelText("Previous")).toHaveLength(2);
+    expect(screen.getAllByLabelText("Mark section viewed")).toHaveLength(1);
+
+    fireEvent.press(nexts[0]);
+    expect(onSection).toHaveBeenCalledWith(1);
+  },
+);
+
+test("in one scroll, each section's heading steps to the sections either side of it", () => {
   const onSection = jest.fn();
-  renderGuide(narrow, onSection);
+  renderGuide(false, "continuous", onSection);
 
+  const previous = screen.getAllByLabelText("Previous");
   const nexts = screen.getAllByLabelText("Next");
+  expect(previous).toHaveLength(2);
   expect(nexts).toHaveLength(2);
-  expect(screen.getAllByLabelText("Previous")).toHaveLength(2);
+  expect(previous[0].props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  expect(nexts[1].props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
 
-  fireEvent.press(nexts[0]);
-  expect(onSection).toHaveBeenCalledWith(1);
+  fireEvent.press(previous[1]);
+  expect(onSection).toHaveBeenCalledWith(0);
 });

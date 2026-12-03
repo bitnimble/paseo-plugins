@@ -37,7 +37,8 @@ it was scrolled to, unless the diff was switched elsewhere since.
 changed in whitespace, as `git diff -w` would, and lists the side pane's files flat or as a tree.
 These change how lines are shown, never which section they belong to. In the guided review,
 **Sections** shows them **One at a time**, with **Previous** and **Next** above and beneath each, or
-**All in one scroll**, each under its title and description. Phones and narrow panels keep their own choice,
+**All in one scroll**, each under its title and description, where **Previous** and **Next** above it
+jump to the sections either side. Phones and narrow panels keep their own choice,
 all in one scroll by default; wider panels default to one at a time. Drag the side pane's edge to
 resize it, or hide and show it with the button at the toolbar's left; these choices are saved on the
 daemon.
@@ -45,9 +46,9 @@ daemon.
 **Filter files** at the top of the side pane keeps the files whose path holds every word typed, and
 the guided review's sections holding any of them.
 
-**Mark section viewed**, under a section's description, ticks every file in the section, and
-**Mark section unviewed** clears them. The circle beside a section's title in the side pane does the
-same without leaving your place.
+**Mark section viewed**, beneath a section, ticks every file in it, and one at a time moves on to
+the next section. The circle beside a section's title in the side pane ticks them or clears them
+without leaving your place.
 
 When the panel is too narrow to hold the side pane beside a readable diff, as on a phone or in
 Paseo's sidebar, the layout is always unified. The toolbar's button at the left opens the side pane
