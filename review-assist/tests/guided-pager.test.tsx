@@ -95,9 +95,9 @@ function renderGuide(narrow: boolean, onSection: (index: number) => void): void 
   );
 }
 
-test("on a phone each section has Previous and Next at its top as well as beneath it", () => {
+test.each([true, false])("each section has Previous and Next at its top as well as beneath it (narrow: %s)", (narrow) => {
   const onSection = jest.fn();
-  renderGuide(true, onSection);
+  renderGuide(narrow, onSection);
 
   const nexts = screen.getAllByLabelText("Next");
   expect(nexts).toHaveLength(2);
@@ -105,10 +105,4 @@ test("on a phone each section has Previous and Next at its top as well as beneat
 
   fireEvent.press(nexts[0]);
   expect(onSection).toHaveBeenCalledWith(1);
-});
-
-test("a wide panel keeps Previous and Next beneath the section only", () => {
-  renderGuide(false, () => undefined);
-
-  expect(screen.getAllByLabelText("Next")).toHaveLength(1);
 });

@@ -336,12 +336,12 @@ function Sections({
       {next}
     </View>
   );
-  const pager = narrow ? (
+  const pager = (
     <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
       {previous}
       {next}
     </View>
-  ) : null;
+  );
 
   return (
     <ReviewSplit
