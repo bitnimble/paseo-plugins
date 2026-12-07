@@ -5,11 +5,13 @@ import { failed, messageOf } from "../shared/errors";
 import type { AgentChoice, DraftComment, Reviewer, submitRpc } from "../shared/protocol";
 import type { ReviewStates } from "./review-state";
 import type { Target } from "./slots";
-import { applySuggestions } from "./suggestions";
+import { applySuggestions, outdatedComments } from "./suggestions";
 
 type Paseo = PluginHandlerContext["paseo"];
 
 const DEFAULT_MESSAGE = "Please address these review comments.";
+const OUTDATED_NOTE =
+  "written against an older version of the file; its lines have changed or moved since, so go by the quoted code, not the line numbers";
 const NEW_AGENT_TITLE = "Address review comments";
 
 export async function workspaceAgents(paseo: Paseo, workspaceId: string): Promise<AgentChoice[]> {
@@ -38,11 +40,13 @@ export async function submitReview(
   if (comments.length === 0) return failed("These comments were already sent or deleted.");
   if (reviewer == null && !comments.every(isEdit)) return failed("Pick an agent for the comments.");
   try {
-    const { applied, rest } = await applySuggestions(await rootOf(input.directory), comments);
+    const root = await rootOf(input.directory);
+    const { applied, rest } = await applySuggestions(root, comments);
     // The edits are on disk now: a failed send below must leave only the rest, renumbered, to retry.
     await states.apply(input, { kind: "comments", remove: applied.map(({ id }) => id), save: rest });
     if (reviewer != null && rest.length > 0) {
-      await sendReview(paseo, { ...input, reviewer, comments: rest, applied }).catch((error: unknown) => {
+      const outdated = await outdatedComments(root, rest);
+      await sendReview(paseo, { ...input, reviewer, comments: rest, applied, outdated }).catch((error: unknown) => {
         const made = applied.length === 0 ? "" : `Made the suggested ${applied.length === 1 ? "edit" : "edits"}, but sending failed: `;
         throw new Error(`${made}${messageOf(error)}`);
       });
@@ -63,10 +67,16 @@ export async function sendReview(
     comments: readonly DraftComment[];
     /** Suggestions already written to the working tree, named so the agent keeps them. */
     applied?: readonly DraftComment[];
+    /** Ids of the comments whose lines have changed or moved since they were written. */
+    outdated?: ReadonlySet<string>;
   },
 ): Promise<void> {
+  const outdated = input.outdated ?? new Set<string>();
   // Chat history keeps only the text, not attachments, so the comments go in both.
-  const listed = input.comments.map((comment) => `- ${where(comment)}: ${comment.body.replaceAll("\n", "\n  ")}`);
+  const listed = input.comments.map(
+    (comment) =>
+      `- ${where(comment)}${outdated.has(comment.id) ? ` (${OUTDATED_NOTE})` : ""}: ${comment.body.replaceAll("\n", "\n  ")}`,
+  );
   const applied = input.applied ?? [];
   const edits = applied.length === 0 ? [] : ["", "I've already made these edits myself:", ...applied.map((comment) => `- ${where(comment)}`)];
   const text = [input.message.trim() || DEFAULT_MESSAGE, "", ...listed, ...edits].join("\n");
@@ -80,7 +90,7 @@ export async function sendReview(
       filePath: comment.filePath,
       side: comment.side,
       lineNumber: comment.lineNumber,
-      body: anchoredBody(comment),
+      body: outdated.has(comment.id) ? `(${OUTDATED_NOTE}.) ${anchoredBody(comment)}` : anchoredBody(comment),
       context: comment.context,
     })),
   };

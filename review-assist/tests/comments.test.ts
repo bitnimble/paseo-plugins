@@ -227,6 +227,75 @@ test("submitting writes the edits' comments away in one change before sending, a
   assert.deepEqual(sent, ["Please address these review comments.\n\n- f.ts line 5: Why D?"]);
 });
 
+test("a comment whose quoted lines moved or changed since it was written tells the agent so", async () => {
+  const repo = freshRepo();
+  writeIn(repo, "f.ts", "inserted\na\nb\n");
+  writeIn(repo, "bom.ts", "﻿first\n");
+  const states = new ReviewStates(scratchDirectory());
+  const slot = { directory: repo, mode: DEFAULT_BRANCH_MODE };
+  const quoting = (filePath: string, line: number, content: string): CommentTarget => ({
+    filePath,
+    side: "new",
+    startLine: line,
+    lineNumber: line,
+    context: {
+      hunkHeader: "@@ -1,2 +1,2 @@",
+      targetLine: { oldLineNumber: null, newLineNumber: line, type: "add", content },
+      lines: [{ oldLineNumber: null, newLineNumber: line, type: "add", content }],
+    },
+    excerpt: null,
+  });
+  await states.apply(slot, {
+    kind: "comments",
+    remove: [],
+    save: [
+      draft(quoting("f.ts", 1, "a"), "moved", "Why a?"),
+      draft(quoting("f.ts", 3, "b\r"), "same", "Why b?"),
+      draft(quoting("gone.ts", 1, "x"), "deleted", "Why x?"),
+      draft(quoting("bom.ts", 1, "﻿first"), "bom", "Why first?"),
+      draft(quoting("../outside.ts", 1, "y"), "outside", "Why y?"),
+    ],
+  });
+  const sent: { text: string; attachments: unknown[] }[] = [];
+  const paseo = {
+    agents: {
+      ref: () => ({ send: async (text: string, options: { attachments: unknown[] }) => sent.push({ text, ...options }) }),
+    },
+  } as unknown as PluginHandlerContext["paseo"];
+
+  await submitReview(
+    paseo,
+    states,
+    {
+      ...slot,
+      baseRef: "abc123",
+      reviewer: { kind: "agent", id: "a" },
+      message: "",
+      commentIds: ["moved", "same", "deleted", "bom", "outside"],
+    },
+    async (directory) => directory,
+  );
+
+  const note =
+    "written against an older version of the file; its lines have changed or moved since, so go by the quoted code, not the line numbers";
+  assert.equal(
+    sent[0].text,
+    [
+      "Please address these review comments.",
+      "",
+      `- f.ts line 1 (${note}): Why a?`,
+      "- f.ts line 3: Why b?",
+      `- gone.ts line 1 (${note}): Why x?`,
+      "- bom.ts line 1: Why first?",
+      `- ../outside.ts line 1 (${note}): Why y?`,
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    ReviewAttachmentSchema.parse(sent[0].attachments[0]).comments.map(({ body }) => body),
+    [`(${note}.) Why a?`, "Why b?", `(${note}.) Why x?`, "Why first?", `(${note}.) Why y?`],
+  );
+});
+
 test("with no agent to send to, the comments start one in the workspace", async () => {
   const added = commentTarget(block.file, sides.modified.lines, 1, 1);
   assert.ok(added != null);

@@ -156,6 +156,9 @@ them all to an agent in the workspace, with an optional message, as the same rev
 Paseo's Changes panel sends; a running agent takes them into its current turn. Or pick **New
 agent**, always offered and the only choice in a workspace with no agent, to choose a model, mode
 and thinking level; sending starts one with them, so the comments go to that model's provider.
+Each comment carries the lines it's on; when they're no longer at those line numbers in the working
+tree, as with a guided review from before later changes, the agent is told so and to go by the lines
+themselves.
 
 **Edit selected lines**, on a comment on the new side, fills in the lines' current text for you to
 edit; left empty, it deletes them. Sending writes the suggestions into the working tree itself, before

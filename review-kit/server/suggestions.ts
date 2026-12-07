@@ -16,11 +16,7 @@ export async function applySuggestions(root: string, comments: readonly DraftCom
   const applied = comments.filter(isEdit);
   const files: { path: string; before: Buffer; after: string }[] = [];
   for (const filePath of new Set(applied.map((comment) => comment.filePath))) {
-    const path = join(root, filePath);
-    const inside = relative(root, path);
-    if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
-      throw new Error(`${filePath} is outside the repository.`);
-    }
+    const path = pathInside(root, filePath);
     const before = await readFile(path);
     const text = before.toString("utf8");
     if (!Buffer.from(text, "utf8").equals(before)) throw new Error(`${filePath} isn't UTF-8 text, so it can't be edited.`);
@@ -40,6 +36,53 @@ export async function applySuggestions(root: string, comments: readonly DraftCom
   return { applied, rest };
 }
 
+/** The ids of the new-side comments whose quoted lines aren't at their line numbers in the working tree any more. */
+export async function outdatedComments(root: string, comments: readonly DraftComment[]): Promise<Set<string>> {
+  const outdated = new Set<string>();
+  const texts = new Map<string, Promise<string[] | null>>();
+  const linesOf = (filePath: string): Promise<string[] | null> => {
+    const read = texts.get(filePath) ?? fileLines(root, filePath);
+    texts.set(filePath, read);
+    return read;
+  };
+  for (const comment of comments) {
+    if (comment.side !== "new") continue;
+    const quoted = comment.context.lines.filter(
+      ({ newLineNumber }) => newLineNumber != null && newLineNumber >= comment.startLine && newLineNumber <= comment.lineNumber,
+    );
+    if (quoted.length === 0) continue;
+    const lines = await linesOf(comment.filePath);
+    const moved = quoted.some(
+      ({ newLineNumber, content }) => lines?.[(newLineNumber ?? 0) - 1] !== bare(unmarked(content) ?? ""),
+    );
+    if (moved) outdated.add(comment.id);
+  }
+  return outdated;
+}
+
+/** Null for a file that's gone, or never was inside `root`, which only marks its comments outdated. */
+async function fileLines(root: string, filePath: string): Promise<string[] | null> {
+  try {
+    const text = await readFile(pathInside(root, filePath), "utf8");
+    return (unmarked(text) ?? "").split("\n").map(bare);
+  } catch {
+    return null;
+  }
+}
+
+function pathInside(root: string, filePath: string): string {
+  const path = join(root, filePath);
+  const inside = relative(root, path);
+  if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    throw new Error(`${filePath} is outside the repository.`);
+  }
+  return path;
+}
+
+function bare(line: string): string {
+  return line.endsWith("\r") ? line.slice(0, -1) : line;
+}
+
 /** `text` with each comment's lines replaced by its suggestion; throws if any lines differ from the original. */
 export function applyEdits(text: string, comments: readonly DraftComment[]): string {
   // Paseo's file reads drop a byte order mark that diffs keep: compare and write without, then restore.
@@ -47,7 +90,6 @@ export function applyEdits(text: string, comments: readonly DraftComment[]): str
   const body = text.slice(bom.length);
   // Diff text keeps a CRLF file's "\r"s, and the composer drops them; compare and write without, then restore.
   let lines = body.split("\n");
-  const bare = (line: string) => (line.endsWith("\r") ? line.slice(0, -1) : line);
   const lineCount = body === "" ? 0 : body.endsWith("\n") ? lines.length - 1 : lines.length;
   const edits = [...comments].sort((a, b) => b.startLine - a.startLine);
   edits.forEach((edit, i) => {

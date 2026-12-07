@@ -31,7 +31,8 @@ Comments are drafts kept on the daemon until you send them. **N comments** in th
 document's comments to an agent in the workspace, with an optional message, as the same review
 attachment Paseo's Changes panel sends; a running agent takes them into its current turn. Or pick
 **New agent**, always offered and the only choice in a workspace with no agent, to choose a model,
-mode and thinking level; sending starts one with them.
+mode and thinking level; sending starts one with them. A comment whose lines have changed or moved
+in the file since it was written tells the agent so, and to go by the lines it quotes.
 
 **Edit selected lines**, on a comment, fills in the lines' current text for you to edit; left empty,
 it deletes them. Sending writes the suggestions into the file itself, before and without the agent,
