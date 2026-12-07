@@ -539,6 +539,9 @@ function editorOptions(view: ViewOptions, syntaxAware: boolean): Readonly<Record
       minimumLineCount: CONTEXT_LINES,
       revealLineCount: 20,
     },
+    // The diff editor forces this on its own editors; an added or deleted file's plain editor otherwise
+    // places hovers by its own origin, not the overflow host's, so they land far from the code.
+    fixedOverflowWidgets: true,
     definitionLinkOpensInPeek: true,
     renderMarginRevertIcon: false,
     renderGutterMenu: false,
