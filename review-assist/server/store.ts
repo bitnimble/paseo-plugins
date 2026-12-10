@@ -70,6 +70,7 @@ export class GuideStore {
       models,
       diff,
       sectionLines: settings.sectionLines,
+      sectionOrder: settings.sectionOrder,
       context,
       onAgent: (agentId) => {
         const job = this.jobs.get(key);

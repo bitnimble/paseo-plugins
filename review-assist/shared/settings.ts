@@ -13,6 +13,7 @@ export const reviewSettings = defineSettings({
     /** Takes effect only while `difft` is available, so a host that installs it later gets it on. */
     difftastic: z.boolean().default(true),
     sectionLines: z.number().int().positive().default(500),
+    sectionOrder: z.enum(["bottomUp", "topDown"]).default("bottomUp"),
     promptContextLines: z.number().int().min(0).default(5),
     /** Show the model the signatures of the declarations each hunk sits in. */
     promptScope: z.boolean().default(true),
@@ -29,6 +30,7 @@ export const reviewSettings = defineSettings({
 
 export type ReviewSettings = z.output<typeof reviewSettings.schema>;
 export type SectionsLayout = ReviewSettings["sectionsWide"];
+export type SectionOrder = ReviewSettings["sectionOrder"];
 /** As shown: `layout` and `sections` resolved for the panel's width. */
 export type ViewOptions = Pick<
   ReviewSettings,

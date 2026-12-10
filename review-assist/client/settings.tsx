@@ -16,7 +16,7 @@ import { ModelMenu } from "../kit/client/model-menu";
 import { UpdateSettings } from "../kit/client/update-settings";
 import { messageOf } from "../kit/shared/errors";
 import { difftasticStatusRpc } from "../shared/protocol";
-import { reviewSettings } from "../shared/settings";
+import { type SectionOrder, reviewSettings } from "../shared/settings";
 import { DIFFTASTIC_KEY, SYNTAX_DIFF_KEY, useDifftasticStatus } from "./use-code";
 
 const MODEL_ROWS = [
@@ -39,6 +39,11 @@ const SECTION_LINE_OPTIONS = [200, 500, 1000, 2000].map((lines) => ({
   label: `About ${lines} lines`,
   value: String(lines),
 }));
+
+const SECTION_ORDER_OPTIONS: readonly { label: string; value: SectionOrder }[] = [
+  { label: "Bottom up: definitions first", value: "bottomUp" },
+  { label: "Top down: usages first", value: "topDown" },
+];
 
 const CONTEXT_LINE_OPTIONS = [0, 3, 5, 10, 20].map((lines) => ({
   label: lines === 0 ? "None" : `${lines} lines`,
@@ -177,6 +182,20 @@ function ModelSettings({
               onValueChange={(next) =>
                 void settings.save({ ...settings.values, sectionLines: Number(next) }, settings.revision)
               }
+            />
+          </View>
+          <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+            <SettingsSelect
+              label="Section order"
+              hint="Bottom up starts from the database and ends at the frontend; top down the reverse. Configuration, docs and the like come last either way."
+              value={settings.values.sectionOrder}
+              options={SECTION_ORDER_OPTIONS}
+              disabled={settings.saving}
+              error={settings.saveError}
+              onValueChange={(next) => {
+                const sectionOrder = SECTION_ORDER_OPTIONS.find((option) => option.value === next)?.value;
+                if (sectionOrder != null) void settings.save({ ...settings.values, sectionOrder }, settings.revision);
+              }}
             />
           </View>
           <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }}>

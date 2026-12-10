@@ -1,6 +1,6 @@
 Review assist adds a **Review** panel to every git workspace that turns a large diff into a guided
 review. An agent splits the changes into sections by intent and layer of the stack, gives each a
-title and a short description, and orders them so each section builds on the ones before it. You
+title and a short description, and orders them through the stack, bottom up or top down. You
 step through the sections one at a time, tick **Viewed** on each file as you finish it or mark the
 whole section at once, and jump to any file from the side pane; a section is done once all its files
 are viewed. A toggle switches back to the plain full diff at any point.
@@ -188,9 +188,17 @@ isn't retried on the backup. Once a model fails, the rest of that generation sta
 
 **Section size** (about 500 changed lines by default) tells the model how large a section should get,
 counting added and removed lines together, and the model is told roughly how many sections that
-makes for the diff. It's a guide, not a limit: the model merges small related changes toward it, and
-keeps simple mechanical updates in one section however large, such as a changed signature and every
-caller updated for it, a rename or import changes.
+makes for the diff. It's a guide to how much to merge, never a reason to split: the model merges small
+related changes toward it, keeps one file or one single-purpose change whole even at several times the
+size, and keeps simple mechanical updates in one section however large, such as a changed signature
+and every caller updated for it, a rename or import changes.
+
+**Section order** (bottom up by default) sets the direction through the stack. Bottom up puts
+definitions before their uses: database schema and migrations, then data types and DTOs, data access,
+backend services, the contract between backend and frontend (GraphQL, Protobuf or Zod schemas and the
+like), then frontend code. Top down runs the same layers in reverse, uses first. Either way tests follow
+the code they test, and configuration, docs and other changes that fit no layer come last. Both
+settings apply from the next generation.
 
 The model sees the diff in its prompt and nothing else. **Surrounding lines** (5 by default) adds up to
 that many unchanged lines on each side of every hunk, beyond the diff's own context, stopping at the

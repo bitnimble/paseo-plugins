@@ -4,6 +4,7 @@ import { LINE_PREFIX, type DiffFile, type DiffHunk, type ParsedDiff } from "../k
 import { messageOf } from "../kit/shared/errors";
 import { modelsToTry } from "../kit/shared/models";
 import { type Proposal, proposalSchema } from "../shared/guide";
+import type { SectionOrder } from "../shared/settings";
 import { mapLimit } from "./map-limit";
 import type { ContextLine, HunkContext, PromptContext } from "./prompt-context";
 
@@ -99,23 +100,30 @@ interface AgentInput {
 /** A part of a large diff whose agent fails leaves its lines to "Other changes", unless every part fails. */
 export async function proposeSections(
   paseo: Paseo,
-  input: AgentInput & { diff: ParsedDiff; sectionLines: number; context?: PromptContext; budget?: number },
+  input: AgentInput & {
+    diff: ParsedDiff;
+    sectionLines: number;
+    sectionOrder: SectionOrder;
+    context?: PromptContext;
+    budget?: number;
+  },
 ): Promise<Proposal> {
   const chunks = diffChunks(input.diff, input.budget ?? PROMPT_BUDGET_CHARS, input.context);
-  const sizeOf = (chunk: string): SectionSize => ({
+  const shapeOf = (chunk: string): SectionShape => ({
     sectionLines: input.sectionLines,
     changedLines: changedLinesIn(input.diff, chunk),
+    order: input.sectionOrder,
   });
   if (chunks.length === 0) {
     return { sections: [] };
   }
   if (chunks.length === 1) {
-    return askAgent(paseo, input, "Guided review", segmentPrompt(chunks[0], null, sizeOf(chunks[0])), proposalAnswer);
+    return askAgent(paseo, input, "Guided review", segmentPrompt(chunks[0], null, shapeOf(chunks[0])), proposalAnswer);
   }
   const failures: unknown[] = [];
   const parts = await mapLimit(chunks, MAX_PARALLEL_AGENTS, (chunk, index) => {
     const part = { index: index + 1, count: chunks.length };
-    const prompt = segmentPrompt(chunk, part, sizeOf(chunk));
+    const prompt = segmentPrompt(chunk, part, shapeOf(chunk));
     return askAgent(paseo, input, `Guided review, part ${part.index} of ${part.count}`, prompt, proposalAnswer).catch(
       (error: unknown) => {
         failures.push(error);
@@ -128,7 +136,7 @@ export async function proposeSections(
   await Promise.all(failures.slice(allFailed ? 1 : 0).map((error) => archiveFailed(paseo, error)));
   if (allFailed) throw failures[0];
   const sections = parts.flatMap((part) => part.sections);
-  const prompt = mergePrompt(input.diff, sections, input.sectionLines);
+  const prompt = mergePrompt(input.diff, sections, input.sectionLines, input.sectionOrder);
   const merge = await askAgent(paseo, input, "Guided review, merge", prompt, mergeAnswer).catch(
     async (error: unknown) => {
       await archiveFailed(paseo, error);
@@ -193,7 +201,7 @@ function renderInOrder(hunks: readonly DiffHunk[], context: PromptContext): stri
 export function segmentPrompt(
   body: string,
   part: { index: number; count: number } | null,
-  size: SectionSize,
+  shape: SectionShape,
 ): string {
   const scope =
     part == null
@@ -203,9 +211,9 @@ export function segmentPrompt(
 ${scope}
 How to split:
 - Group changes by intent. Keep layers of the stack, such as data model, core logic, API, UI, tests, configuration and docs, apart only where they hold different ideas.
-- ${sizeGuide(size)}
+- ${sizeGuide(shape)}
 - ${MECHANICAL_RULE}
-- Order sections so each builds on the ones before it: definitions before their uses, tests after the code they test.
+- ${orderRule(shape.order)}
 - A hunk may be split between sections at any line, where its parts hold different ideas.
 
 How to answer:
@@ -224,12 +232,31 @@ Lockfiles and generated files are already placed and are not shown.
 ${body}</diff>`;
 }
 
-export interface SectionSize {
+export interface SectionShape {
   readonly sectionLines: number;
   readonly changedLines: number;
+  readonly order: SectionOrder;
 }
 
-function sizeGuide({ sectionLines, changedLines }: SectionSize): string {
+const STACK_BOTTOM_UP = [
+  "database schema and migrations",
+  "data types and DTOs",
+  "data access",
+  "backend services and logic",
+  "the contract between backend and frontend, such as GraphQL, Protobuf or Zod schemas",
+  "frontend code",
+];
+
+function orderRule(order: SectionOrder): string {
+  const stack = order === "bottomUp" ? STACK_BOTTOM_UP : [...STACK_BOTTOM_UP].reverse();
+  const intent =
+    order === "bottomUp"
+      ? "bottom up, definitions before their uses, so each section builds on the ones before it"
+      : "top down, uses before what they use, so the reviewer sees what a change is for before how it is built";
+  return `Order sections ${intent}. Across a stack that means ${stack.join(", then ")}. Tests follow the code they test. Configuration, docs and other changes that fit none of these go last.`;
+}
+
+function sizeGuide({ sectionLines, changedLines }: Pick<SectionShape, "sectionLines" | "changedLines">): string {
   const sections = Math.max(1, Math.ceil(changedLines / sectionLines));
   const expected = sections === 1 ? "one section" : `about ${sections} sections or fewer`;
   return `Aim for roughly ${sectionLines} changed lines (+ and - together) per section. These changes total about ${changedLines}, so ${expected}. The size is a soft guide to how much to merge, never a reason to split: merge small or related changes into one section instead of leaving many small ones, and keep one file, or one change that does a single thing, whole in one section even at several times the size. Split only between clearly separate ideas, and title each section by its idea, never by position like "first half" or "part 2".`;
@@ -257,7 +284,12 @@ function changedLinesIn(diff: ParsedDiff, chunk: string): number {
   );
 }
 
-function mergePrompt(diff: ParsedDiff, sections: readonly Section[], sectionLines: number): string {
+function mergePrompt(
+  diff: ParsedDiff,
+  sections: readonly Section[],
+  sectionLines: number,
+  order: SectionOrder,
+): string {
   const pathOfFile = new Map(diff.files.map((file) => [`f${file.index}`, file.path]));
   const pathOfHunk = new Map([...diff.hunks.values()].map((hunk) => [hunk.id, diff.files[hunk.fileIndex]?.path]));
   let changedLines = 0;
@@ -277,7 +309,7 @@ How to merge:
 - Combine sections from different parts that make the same change, such as one feature's changes split across parts.
 - ${sizeGuide({ sectionLines, changedLines })} Each section below shows its added and removed lines.
 - ${MECHANICAL_RULE}
-- Order sections so each builds on the ones before it: definitions before their uses, tests after the code they test.
+- ${orderRule(order)}
 
 How to answer:
 - List every section id in exactly one merged section, under "parts".

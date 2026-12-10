@@ -3,6 +3,7 @@ import test from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { parseDiff } from "../kit/shared/diff";
 import { messageOf } from "../kit/shared/errors";
+import type { SectionOrder } from "../shared/settings";
 import type { ContextLine, PromptContext } from "../server/prompt-context";
 import {
   ModelFallback,
@@ -38,7 +39,11 @@ index 3333333..4444444 100644
 `;
 
 const promptFor = (raw: string) =>
-  segmentPrompt(diffChunks(parseDiff(raw), PROMPT_BUDGET_CHARS)[0], null, { sectionLines: 500, changedLines: 3 });
+  segmentPrompt(diffChunks(parseDiff(raw), PROMPT_BUDGET_CHARS)[0], null, {
+    sectionLines: 500,
+    changedLines: 3,
+    order: "bottomUp",
+  });
 
 test("the prompt numbers lines per hunk and leaves out generated files", () => {
   const prompt = promptFor(RAW);
@@ -65,11 +70,26 @@ test("huge hunks are elided in the middle but keep their real line numbers", () 
 });
 
 test("the size guide turns the diff's changed lines into an expected section count", () => {
-  const guideFor = (changedLines: number) => segmentPrompt("", null, { sectionLines: 500, changedLines });
+  const guideFor = (changedLines: number) =>
+    segmentPrompt("", null, { sectionLines: 500, changedLines, order: "bottomUp" });
 
   assert.match(guideFor(4000), /These changes total about 4000, so about 8 sections or fewer\./);
   assert.match(guideFor(4001), /so about 9 sections/);
   assert.match(guideFor(120), /so one section/);
+});
+
+test("sections run through the stack in the chosen direction, with miscellany last either way", () => {
+  const orderFor = (order: SectionOrder) =>
+    /^- (Order sections .*)$/m.exec(segmentPrompt("", null, { sectionLines: 500, changedLines: 10, order }))?.[1];
+
+  assert.equal(
+    orderFor("bottomUp"),
+    "Order sections bottom up, definitions before their uses, so each section builds on the ones before it. Across a stack that means database schema and migrations, then data types and DTOs, then data access, then backend services and logic, then the contract between backend and frontend, such as GraphQL, Protobuf or Zod schemas, then frontend code. Tests follow the code they test. Configuration, docs and other changes that fit none of these go last.",
+  );
+  assert.equal(
+    orderFor("topDown"),
+    "Order sections top down, uses before what they use, so the reviewer sees what a change is for before how it is built. Across a stack that means frontend code, then the contract between backend and frontend, such as GraphQL, Protobuf or Zod schemas, then backend services and logic, then data access, then data types and DTOs, then database schema and migrations. Tests follow the code they test. Configuration, docs and other changes that fit none of these go last.",
+  );
 });
 
 test("answers parse with or without surrounding prose and reject the wrong shape", () => {
@@ -153,6 +173,7 @@ test("a diff over budget runs one agent per part, then merges and orders their s
     models: new ModelFallback(["fake/model"]),
     diff,
     sectionLines: 250,
+    sectionOrder: "topDown",
     budget: perFile * 2,
     onAgent: (id) => agents.push(id),
   });
@@ -163,6 +184,7 @@ test("a diff over budget runs one agent per part, then merges and orders their s
   assert.match(prompts[1], /part 2 of 2/);
   assert.match(prompts[1], /These changes total about 2, so one section/);
   assert.match(prompts[2], /^s0: h0 \(\+1\/-1\)\n {2}\n {2}files: a\.ts$/m);
+  for (const prompt of prompts) assert.match(prompt, /^- Order sections top down, uses before what they use/m);
   assert.match(prompts[2], /Aim for roughly 250 changed lines .* These changes total about 6, so one section/);
   for (const prompt of prompts) {
     assert.match(prompt, /Exception to the size guide: simple mechanical updates .* go together in one section/);
@@ -210,6 +232,7 @@ test("a failed part leaves its lines unplaced, and only all parts failing fails 
       models: new ModelFallback(["m"]),
       diff,
       sectionLines: 500,
+      sectionOrder: "bottomUp",
       budget: perFile,
       onAgent: () => {},
     });
@@ -245,6 +268,7 @@ test("a diff of only generated files asks no agent", async () => {
     models: new ModelFallback(["m"]),
     diff: parseDiff(lockOnly),
     sectionLines: 500,
+    sectionOrder: "bottomUp",
     onAgent: () => {},
   });
   assert.deepEqual(proposal, { sections: [] });
@@ -404,7 +428,14 @@ function fallbackPaseo(finish: (model: string, prompt: string) => Finish | Finis
 }
 
 const proposeWithBackup = (paseo: PluginHandlerContext["paseo"], models = new ModelFallback(["main", "backup"])) =>
-  proposeSections(paseo, { workspaceId: "w", models, diff: parseDiff(THREE_FILES), sectionLines: 500, onAgent: () => {} });
+  proposeSections(paseo, {
+    workspaceId: "w",
+    models,
+    diff: parseDiff(THREE_FILES),
+    sectionLines: 500,
+    sectionOrder: "bottomUp",
+    onAgent: () => {},
+  });
 
 const titles = (proposal: { sections: readonly { title: string }[] }): string[] =>
   proposal.sections.map(({ title }) => title);
@@ -605,6 +636,7 @@ test("a dead first model is dropped: parts already running retry on the backup, 
     models,
     diff,
     sectionLines: 500,
+    sectionOrder: "bottomUp",
     budget: perFile,
     onAgent: () => {},
   });
