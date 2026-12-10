@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, expect, jest, test } from "@jest/globals";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { useState } from "react";
 import type { View as HostView } from "react-native";
 import { CODE_LINE_HEIGHT, FILE_HEADER_HEIGHT } from "../client/diff-styles";
 import { FullView } from "../client/full-view";
+import { GuidedView } from "../client/guided-view";
 import { blockLines, fullBlocks } from "../kit/shared/blocks";
-import { parseDiff } from "../kit/shared/diff";
+import { type ParsedDiff, parseDiff } from "../kit/shared/diff";
+import { guideBlocks } from "../shared/guide";
+import type { GuideRecord } from "../shared/protocol";
 import type { ViewOptions } from "../shared/settings";
 
 const mockScrollTo = jest.fn();
@@ -21,6 +25,7 @@ jest.mock("@getpaseo/plugin/client/ui", () => {
   const { Text, View } = jest.requireActual<typeof import("react-native")>("react-native");
   return {
     Icon: () => null,
+    Loading: () => null,
     TextInput: Text,
     ScrollView: forwardRef(function ScrollView(props: { onScroll?: (event: object) => void }, ref) {
       const latest = useRef(props);
@@ -105,6 +110,67 @@ function renderWide(onScroll: (anchor: object) => void): void {
     </QueryClientProvider>,
   );
 }
+
+function PagedGuide({ record, diff }: { record: GuideRecord; diff: ParsedDiff }) {
+  const [section, setSection] = useState(0);
+  return (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
+      <GuidedView
+        theme={theme}
+        narrow={false}
+        paneShown
+        onCloseDrawer={() => undefined}
+        view={view}
+        onResizePane={() => undefined}
+        fold={null}
+        live={{ status: "loading" }}
+        guide={{ job: null, record, diff }}
+        guideError={null}
+        generate={() => undefined}
+        section={section}
+        onSection={setSection}
+        onScroll={() => undefined}
+        stateLoaded
+        viewedMarks={[]}
+        setViewed={() => undefined}
+        comments={{ comments: [], save: () => undefined, remove: () => undefined }}
+      />
+    </QueryClientProvider>
+  );
+}
+
+test("a file picked from another section of a paged guide opens that section scrolled to the file", () => {
+  const raw = [...added("a.ts", 10), ...added("b.ts", 10), ...added("c.ts", 60), ""].join("\n");
+  const parsed = parseDiff(raw);
+  const linesOf = (fileIndex: number): GuideRecord["sections"][number]["regions"] =>
+    parsed.files[fileIndex].hunks.map((hunk) => ({ kind: "lines", hunkId: hunk.id, start: 0, end: hunk.lines.length - 1 }));
+  const record: GuideRecord = {
+    diffHash: "hash",
+    raw,
+    base: { label: "main", sha: "base" },
+    root: "/repo",
+    tree: "tree",
+    facts: { generated: {}, sizes: {}, lfs: [] },
+    sections: [
+      { id: "s1", title: "First", description: "", regions: linesOf(0) },
+      { id: "s2", title: "Second", description: "", regions: [...linesOf(1), ...linesOf(2)] },
+    ],
+    model: "model",
+    createdAt: "2026-12-02T00:00:00.000Z",
+  };
+  const layOutList = (): void => {
+    act(() => screen.getAllByTestId("scroll").at(-1)?.props.onLayout({ nativeEvent: { layout: { height: 400 } } }));
+  };
+  render(<PagedGuide record={record} diff={parsed} />);
+  layOutList();
+  act(() => jest.advanceTimersByTime(3_000));
+
+  fireEvent.press(screen.getByLabelText("Show c.ts"));
+  layOutList();
+  act(() => jest.advanceTimersByTime(3_000));
+  const cTop = FILE_HEADER_HEIGHT + blockLines(guideBlocks(parsed, record.sections)[1][0]) * CODE_LINE_HEIGHT;
+  expect(mockScrollTo).toHaveBeenLastCalledWith(cTop);
+});
 
 test("a wide full diff mounts back at the saved place within its file, and saves where it is scrolled to", () => {
   const onScroll = jest.fn();

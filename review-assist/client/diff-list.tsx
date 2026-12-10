@@ -151,15 +151,6 @@ export function DiffList(props: DiffListProps) {
     if (fold != null) setFolding({ base: fold.collapsed, overrides: new Map() });
   }, [fold]);
 
-  const scrollToBlockTop = useCallback(
-    (index: number): number | null => {
-      const top = blockTopOf(list.current, blocks, index);
-      if (top != null) list.current?.scrollTo(Math.min(top, list.current.maxOffset()), false);
-      return top;
-    },
-    [blocks],
-  );
-
   const reportTopBlock = useCallback((index: number): void => {
     const top = blockTopOf(list.current, latest.current.props.blocks, index);
     latest.current.props.onTopBlock?.(index, Math.max(0, (list.current?.offset() ?? 0) - (top ?? 0)));
@@ -169,47 +160,31 @@ export function DiffList(props: DiffListProps) {
   const restoreSuperseded = useRef(false);
   const [reveal, setReveal] = useState<(LineReveal & { readonly blockIndex: number; readonly path: string }) | null>(null);
   const onRevealed = useCallback((nonce: number) => setReveal((shown) => (shown?.nonce === nonce ? null : shown)), []);
-  useEffect(() => {
-    const block = target == null ? undefined : blocks[target.blockIndex];
-    if (target == null || block == null || scrolledTo.current === target.nonce) return;
-    scrolledTo.current = target.nonce;
-    restoreSuperseded.current = true;
-    scrollToBlockTop(target.blockIndex);
-    if (target.line == null) return;
-    setCollapsed(foldKeyOf(block, target.blockIndex), false);
-    // After the scroll above: the block's own effects would otherwise run first, and be undone by it.
-    setReveal({ blockIndex: target.blockIndex, path: block.file.path, line: target.line, nonce: target.nonce });
-  }, [target, blocks, scrollToBlockTop, setCollapsed]);
-
-  const didRestore = useRef(false);
-  useEffect(() => {
-    if (restoreReady === false || didRestore.current) return;
-    didRestore.current = true;
-    const { restore } = latest.current.props;
-    let done = false;
-    const finish = (): void => {
-      if (done) return;
-      done = true;
-      latest.current.props.onRestored?.();
-    };
-    if (restore == null) {
-      finish();
-      return;
-    }
+  const settling = useRef<{ stop(): void; land(): void } | null>(null);
+  useEffect(() => () => settling.current?.stop(), []);
+  /** Scrolls `within` past block `index`'s top, re-aiming as the rows above it measure in; a newer call lands it early. */
+  const settleAt = useCallback((index: number, within: number, onLanded: () => void): void => {
+    settling.current?.land();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let ticks = 0;
     let prevTop = Number.NEGATIVE_INFINITY;
     let requestedSeq = -1;
+    const current = {
+      stop: (): void => {
+        clearTimeout(timer);
+        if (settling.current === current) settling.current = null;
+      },
+      land: (): void => {
+        current.stop();
+        onLanded();
+      },
+    };
+    settling.current = current;
     const tick = (): void => {
-      if (done) return;
-      if (restoreSuperseded.current) {
-        finish();
-        return;
-      }
-      const blockTop = blockTopOf(list.current, latest.current.props.blocks, restore.block);
-      const top = blockTop == null ? null : Math.min(blockTop + restore.within, list.current?.maxOffset() ?? Infinity);
+      const blockTop = blockTopOf(list.current, latest.current.props.blocks, index);
+      const top = blockTop == null ? null : Math.min(blockTop + within, list.current?.maxOffset() ?? Infinity);
       if (top == null || ++ticks > RESTORE_MAX_TICKS) {
-        finish();
+        current.land();
         return;
       }
       // Our last jump has not produced a scroll event yet: wait for the real position before judging progress.
@@ -223,7 +198,7 @@ export function DiffList(props: DiffListProps) {
       const stable = Math.abs(top - prevTop) <= RESTORE_LANDED_PX;
       prevTop = top;
       if (stable && Math.abs(reached - top) <= RESTORE_LANDED_PX) {
-        finish();
+        current.land();
         return;
       }
       list.current?.scrollTo(top, false);
@@ -231,11 +206,33 @@ export function DiffList(props: DiffListProps) {
       timer = setTimeout(tick, RESTORE_TICK_MS);
     };
     timer = setTimeout(tick, RESTORE_FIRST_TICK_MS);
-    return () => {
-      done = true;
-      clearTimeout(timer);
-    };
-  }, [restoreReady]);
+  }, []);
+
+  useEffect(() => {
+    const block = target == null ? undefined : blocks[target.blockIndex];
+    if (target == null || block == null || scrolledTo.current === target.nonce) return;
+    scrolledTo.current = target.nonce;
+    restoreSuperseded.current = true;
+    const { line } = target;
+    if (line != null) setCollapsed(foldKeyOf(block, target.blockIndex), false);
+    settleAt(target.blockIndex, 0, () => {
+      // Once landed: the block scroll would otherwise undo the line's placement.
+      if (line != null) setReveal({ blockIndex: target.blockIndex, path: block.file.path, line, nonce: target.nonce });
+    });
+  }, [target, blocks, settleAt, setCollapsed]);
+
+  const didRestore = useRef(false);
+  useEffect(() => {
+    if (restoreReady === false || didRestore.current) return;
+    didRestore.current = true;
+    const { restore } = latest.current.props;
+    const finish = (): void => latest.current.props.onRestored?.();
+    if (restore == null || restoreSuperseded.current) {
+      finish();
+      return;
+    }
+    settleAt(restore.block, restore.within, finish);
+  }, [restoreReady, settleAt]);
 
   const rows: WindowedRow[] = [
     ...(header == null ? [] : [fixedRow("header", header)]),
