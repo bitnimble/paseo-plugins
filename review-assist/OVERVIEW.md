@@ -130,7 +130,7 @@ cell; a block with links lists them first, to follow one or comment. Long-press 
 then **Comment on selection**. With a comment open, tapping another block offers to widen it there.
 A removed block's comment is on the old file's lines.
 
-Files over 800 changed lines start collapsed. The review scrolls as one document with one
+The review scrolls as one document with one
 scrollbar; in Monaco a long file scrolls up until it fills the pane, holds there while its lines
 scroll past, then moves on. A file's header, with its name and **Viewed**, stays at the top of the
 pane while its lines scroll past. Each file stops after 400 changed lines, or at its last comment, with a

@@ -7,7 +7,7 @@ import { CODE_SURFACE } from "../kit/client/palette";
 import { useSyntaxPalette } from "../kit/client/syntax-colors";
 import { type CommentStore, useCommentDrafts } from "../kit/client/use-comment-drafts";
 import { ScrollLock } from "../kit/client/zoomable-image";
-import { type FileBlock, blockChanges, blockLines } from "../kit/shared/blocks";
+import { type FileBlock, blockLines } from "../kit/shared/blocks";
 import type { DraftComment } from "../kit/shared/protocol";
 import { CAPPED_CHANGES } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
@@ -20,7 +20,6 @@ import { type VisualView, defaultVisualView } from "./visual-view";
 import { installStickyStyle, isMonacoSupported } from "./web";
 import { ScrollList, type ScrollListHandle, type WindowedRow } from "./windowed-rows";
 
-const COLLAPSE_OVER_CHANGES = 800;
 const NO_COMMENTS: readonly DraftComment[] = [];
 
 const RESTORE_LANDED_PX = 4;
@@ -81,7 +80,7 @@ interface DiffListProps {
 }
 
 interface Folding {
-  /** Every file's state, or null for the default: viewed, generated and very long files collapsed. */
+  /** Every file's state, or null for the default: viewed and generated files collapsed. */
   readonly base: boolean | null;
   /** Collapsed state set on one file since, by its header or its Viewed checkbox. */
   readonly overrides: ReadonlyMap<string, boolean>;
@@ -239,7 +238,7 @@ export function DiffList(props: DiffListProps) {
     ...blocks.flatMap((item, index): WindowedRow[] => {
       const isViewed = viewed?.isViewed(item) ?? null;
       const foldKey = foldKeyOf(item, index);
-      const collapsed = folding.overrides.get(foldKey) ?? folding.base ?? (isViewed === true || collapsedByDefault(item));
+      const collapsed = folding.overrides.get(foldKey) ?? folding.base ?? (isViewed === true || item.file.generated);
       const fileComments = commentsByFile.get(item.file.path) ?? NO_COMMENTS;
       const fileDraft =
         draft != null && draftPath(draft) === item.file.path && (draft.kind === "edit" || draft.blockKey === foldKey)
@@ -340,6 +339,3 @@ function draftPath(draft: CommentDraft): string {
   return draft.kind === "edit" ? draft.comment.filePath : draft.filePath;
 }
 
-function collapsedByDefault(block: FileBlock): boolean {
-  return block.file.generated || blockChanges(block) > COLLAPSE_OVER_CHANGES;
-}

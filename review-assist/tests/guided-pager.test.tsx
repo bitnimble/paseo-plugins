@@ -138,6 +138,53 @@ test("in one scroll, each section's heading steps to the sections either side of
   expect(onSection).toHaveBeenCalledWith(0);
 });
 
+test("a file however long starts open, cut short rather than collapsed", () => {
+  const lines = Array.from({ length: 900 }, (_, i) => `+line ${i}`);
+  const longRaw = ["diff --git a/long.ts b/long.ts", "new file mode 100644", "--- /dev/null", "+++ b/long.ts", "@@ -0,0 +1,900 @@", ...lines, ""].join("\n");
+  const longDiff = parseDiff(longRaw);
+  const [hunk] = longDiff.files[0].hunks;
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
+      <GuidedView
+        theme={theme}
+        narrow={false}
+        paneShown={false}
+        onCloseDrawer={() => undefined}
+        view={view}
+        onResizePane={() => undefined}
+        fold={null}
+        live={{ status: "loading" }}
+        guide={{
+          job: null,
+          record: {
+            ...record,
+            raw: longRaw,
+            sections: [
+              {
+                id: "s1",
+                title: "Long",
+                description: "",
+                regions: [{ kind: "lines", hunkId: hunk.id, start: 0, end: hunk.lines.length - 1 }],
+              },
+            ],
+          },
+          diff: longDiff,
+        }}
+        guideError={null}
+        generate={() => undefined}
+        section={0}
+        onSection={() => undefined}
+        onScroll={() => undefined}
+        stateLoaded
+        viewedMarks={[]}
+        setViewed={() => undefined}
+        comments={{ comments: [], save: () => undefined, remove: () => undefined }}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByLabelText("Collapse long.ts")).toBeTruthy();
+});
+
 test("a section in the side pane folds its files away, leaving the others", () => {
   renderGuide(false, "paged", () => undefined, true);
   expect(screen.getByLabelText("Show a.ts")).toBeTruthy();
