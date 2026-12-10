@@ -8,7 +8,7 @@ import type { ParsedDiff } from "../kit/shared/diff";
 import type { ViewOptions } from "../shared/settings";
 import { treeOrder } from "../shared/tree";
 import type { FoldCommand, ScrollTarget } from "./diff-list";
-import { type ReviewLine, blockHolds } from "./line-changes";
+import { type ReviewLine, blockFor } from "./line-changes";
 import { type CodeSource, reviewMonaco } from "./monaco/review-monaco";
 import { FileList, useCurrentBlock } from "./panes";
 import { ReviewSplit } from "./review-split";
@@ -56,8 +56,8 @@ export function FullView({
   const counts = countByPath(comments.comments);
   const jump = useRef((_target: ReviewLine): void => undefined);
   jump.current = (target) => {
-    const blockIndex = blocks.findIndex((block) => blockHolds(block, target));
-    if (blockIndex >= 0) setTarget({ blockIndex, line: { side: target.side, line: target.line }, nonce: Date.now() });
+    const at = blockFor([blocks], target, 0);
+    if (at != null) setTarget({ blockIndex: at.block, line: { side: target.side, line: target.line }, nonce: Date.now() });
   };
   useEffect(() => reviewMonaco.handleJumps(source.root, (target) => jump.current(target)), [source.root]);
 

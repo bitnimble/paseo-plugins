@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { type ReactNode, memo, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { type ReactNode, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Pressable, Text, View } from "react-native";
 import type { CommentDraft } from "../kit/client/comments";
 import { ChangeStats, FileLabel, Tabs } from "../kit/client/controls";
@@ -12,7 +12,7 @@ import { type CommentActions, fileComments } from "../kit/client/use-comment-dra
 import { type FileBlock, blockCounts } from "../kit/shared/blocks";
 import { type DiffFile, type DiffLine, isChange } from "../kit/shared/diff";
 import type { DraftComment } from "../kit/shared/protocol";
-import { blockHunks, changesThrough, shownChangeCount } from "../kit/shared/sides";
+import { MORE_CHANGES_STEP, blockHunks, changesThrough, changesToShow, shownChangeCount } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
 import { BinaryBody, LfsBody } from "./binary-view";
 import type { LineReveal } from "./diff-list";
@@ -36,7 +36,7 @@ interface FileBlockViewProps {
   readonly overflowHost: object | null;
   readonly collapsed: boolean;
   readonly changeLimit: number;
-  readonly onShowMore: (foldKey: string, shown: number) => void;
+  readonly onChangeLimit: (foldKey: string, limit: number) => void;
   /** Null for files without a rendered diff. */
   readonly visual: VisualView | null;
   readonly onVisual: (foldKey: string, visual: VisualView) => void;
@@ -62,7 +62,7 @@ export const FileBlockView = memo(function FileBlockView({
   overflowHost,
   collapsed,
   changeLimit,
-  onShowMore,
+  onChangeLimit,
   visual,
   onVisual,
   viewed,
@@ -108,16 +108,20 @@ export const FileBlockView = memo(function FileBlockView({
     [block, view.hideWhitespace, collapsed, comments],
   );
   const revealReach = useMemo(
-    () => (collapsed || reveal == null ? 0 : changesThrough(block, view.hideWhitespace, (line) => onLine(line, reveal.line))),
+    () => (collapsed || reveal == null ? 0 : changesToShow(block, view.hideWhitespace, reveal.line.side, reveal.line.line)),
     [block, view.hideWhitespace, collapsed, reveal],
   );
+  useEffect(() => {
+    // The reveal is dropped once shown: kept only by it, the lines it brought in would be cut again.
+    if (revealReach > changeLimit) onChangeLimit(foldKey, revealReach);
+  }, [revealReach, changeLimit, foldKey, onChangeLimit]);
   const limit = Math.max(changeLimit, commentReach, revealReach);
   const shownChanges = useMemo(
     () => (collapsed ? 0 : shownChangeCount(block, view.hideWhitespace)),
     [block, view.hideWhitespace, collapsed],
   );
   const hidden = Math.max(0, shownChanges - limit);
-  const showMore = useCallback(() => onShowMore(foldKey, limit), [onShowMore, foldKey, limit]);
+  const showMore = useCallback(() => onChangeLimit(foldKey, limit + MORE_CHANGES_STEP), [onChangeLimit, foldKey, limit]);
   const nativeBody = (
     <NativeBody
       block={block}
@@ -258,10 +262,6 @@ export const FileBlockView = memo(function FileBlockView({
     );
   }
 });
-
-function onLine(line: DiffLine, target: LineReveal["line"]): boolean {
-  return (target.side === "new" ? line.newNumber : line.oldNumber) === target.line;
-}
 
 function onCommentedLine(comments: readonly DraftComment[]): (line: DiffLine) => boolean {
   const lines = { old: new Set<number>(), new: new Set<number>() };

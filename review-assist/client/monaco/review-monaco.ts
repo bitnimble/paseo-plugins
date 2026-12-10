@@ -60,7 +60,6 @@ interface ModelOwner {
 
 interface SharedModel {
   readonly model: MonacoModel;
-  readonly treeKeys: Set<string>;
   users: number;
 }
 
@@ -86,8 +85,6 @@ class ReviewMonaco {
   });
   private readonly owners = new Map<string, ModelOwner>();
   private readonly modified = new Map<string, SharedModel>();
-  /** Models holding a tree's file line for line, by tree and path, for peeks into it. */
-  private readonly treeModels = new Map<string, string>();
   private readonly targets = new Map<string, MonacoModel>();
   private readonly regions = new WeakMap<MonacoModel, readonly SyntaxRegion[]>();
   private readonly registrations: IDisposable[] = [];
@@ -196,22 +193,17 @@ class ReviewMonaco {
     text: string,
     treeLines: readonly (number | null)[] | null,
   ): MonacoModel {
-    const absolute = `${source.root}/${path}`;
     // Keyed by content, so a panel refresh that leaves the file alone keeps its model.
-    const uri = monaco.Uri.from({ scheme: "file", path: absolute, query: hashText(text) });
+    const uri = contentUri(monaco, `${source.root}/${path}`, text);
     const key = uri.toString();
     let shared = this.modified.get(key);
     if (shared == null) {
-      shared = { model: createModel(monaco, text, uri), treeKeys: new Set(), users: 0 };
+      this.targets.delete(key);
+      shared = { model: monaco.editor.getModel(uri) ?? createModel(monaco, text, uri), users: 0 };
       this.modified.set(key, shared);
       this.owners.set(key, { root: source.root, tree: source.tree, path, treeLines });
     }
     shared.users++;
-    if (treeLines == null) {
-      const treeKey = `${source.tree}\0${absolute}`;
-      shared.treeKeys.add(treeKey);
-      this.treeModels.set(treeKey, key);
-    }
     return shared.model;
   }
 
@@ -221,9 +213,6 @@ class ReviewMonaco {
     if (shared == null || --shared.users > 0) return;
     this.modified.delete(key);
     this.owners.delete(key);
-    for (const treeKey of shared.treeKeys) {
-      if (this.treeModels.get(treeKey) === key) this.treeModels.delete(treeKey);
-    }
     model.dispose();
   }
 
@@ -274,7 +263,10 @@ class ReviewMonaco {
       }),
       // Standalone Monaco opens no other file from a peek's editor.
       monaco.editor.registerEditorOpener({
-        openCodeEditor: (source, resource, selection) => this.repeek(source, resource, selection),
+        openCodeEditor: (source, resource, selection) =>
+          source.getParentEditor == null
+            ? Promise.resolve(this.goToInReview(source, resource, selection))
+            : this.repeek(source, resource, selection),
       }),
     );
   }
@@ -353,9 +345,26 @@ class ReviewMonaco {
   private changesIn(model: MonacoModel | null): (ReturnType<typeof changesInModel> & { root: string; path: string }) | null {
     const owner = model == null ? undefined : this.owners.get(model.uri.toString());
     if (owner == null) return null;
-    const path = owner.path.startsWith(`${owner.root}/`) ? owner.path.slice(owner.root.length + 1) : owner.path;
+    const path = pathInRoot(owner);
     const changes = this.changes.get(owner.root)?.get(path);
     return changes == null ? null : { ...changesInModel(changes, owner.treeLines), root: owner.root, path };
+  }
+
+  /** A peek's go-to, from `source`'s peek, into another model of a file in the review. */
+  private goToInReview(source: CodeEditor, resource: MonacoUri, selection: MonacoRange | MonacoPosition | undefined): boolean {
+    // Monaco goes there itself, revealing the line if folded away.
+    if (source.getModel()?.uri.toString() === resource.toString()) return false;
+    const owner = this.owners.get(resource.toString());
+    const modelLine = selection == null ? null : "startLineNumber" in selection ? selection.startLineNumber : selection.lineNumber;
+    if (owner == null || modelLine == null) return false;
+    const line = owner.treeLines == null ? modelLine : owner.treeLines[modelLine - 1];
+    const path = pathInRoot(owner);
+    const jump = this.jumpHandlers.get(owner.root)?.slice(-1)[0];
+    if (line == null || jump == null || this.changes.get(owner.root)?.has(path) !== true) return false;
+    // Else Monaco shows the peek again, at the target's line in the editor the peek was in.
+    source.getContribution(REFERENCES_CONTROLLER)?.closeWidget();
+    jump({ path, side: "new", line });
+    return true;
   }
 
   private async repeek(
@@ -484,7 +493,7 @@ class ReviewMonaco {
     limit = Infinity,
   ): Promise<MonacoLocation[]> {
     this.releaseTargets(monaco);
-    const ownPath = `${owner.root}/${owner.path}`;
+    const ownPath = absolutePath(owner);
     const targets = new Map<string, Promise<MonacoUri | null>>();
     const resolved = await Promise.all(
       toLocations(result)
@@ -492,11 +501,12 @@ class ReviewMonaco {
         .map(async (location) => {
           const uri = monaco.Uri.parse(location.uri);
           const range = toMonacoRange(location.range);
-          const inModel = uri.path === ownPath ? fromTree(owner, range) : null;
+          const own = uri.path === ownPath;
+          const inModel = own ? fromTree(owner, range) : null;
           if (inModel != null) return { uri: model.uri, range: inModel };
           let target = targets.get(location.uri);
           if (target == null) {
-            target = this.target(monaco, owner, uri);
+            target = this.target(monaco, own ? owner : { root: owner.root, tree: null, path: uri.path, treeLines: null });
             targets.set(location.uri, target);
           }
           const targetUri = await target;
@@ -506,19 +516,20 @@ class ReviewMonaco {
     return resolved.filter((location) => location != null);
   }
 
-  private async target(monaco: Monaco, owner: ModelOwner, uri: MonacoUri): Promise<MonacoUri | null> {
-    // The server answered from the text it was synced at this tree, which may not match the disk.
-    const atTree = owner.tree == null ? undefined : this.treeModels.get(`${owner.tree}\0${uri.path}`);
-    if (atTree != null) return this.modified.get(atTree)?.model.uri ?? null;
-    if (monaco.editor.getModel(uri) != null || this.bridge == null) return uri;
+  /** A model of the whole file as `owner` reads it, the text the language server answered from. */
+  private async target(monaco: Monaco, owner: ModelOwner): Promise<MonacoUri | null> {
+    if (this.bridge == null) return null;
+    const { root, tree, path } = owner;
     try {
-      const text = await this.bridge.file({ root: owner.root, tree: null, path: uri.path });
+      // Read every time, never found by path alone: the file may have changed since a model was made of it.
+      const text = await this.bridge.file({ root, tree, path });
+      const uri = contentUri(monaco, absolutePath(owner), text);
       const key = uri.toString();
       if (monaco.editor.getModel(uri) == null) this.targets.set(key, createModel(monaco, text, uri));
-      this.owners.set(key, { root: owner.root, tree: null, path: uri.path, treeLines: null });
+      if (!this.owners.has(key)) this.owners.set(key, { root, tree, path, treeLines: null });
       return uri;
     } catch (error) {
-      console.warn(`[review-assist] could not open ${uri.path}`, error);
+      console.warn(`[review-assist] could not open ${path}`, error);
       return null;
     }
   }
@@ -538,6 +549,18 @@ class ReviewMonaco {
       model.dispose();
     }
   }
+}
+
+function absolutePath(owner: ModelOwner): string {
+  return owner.path.startsWith("/") ? owner.path : `${owner.root}/${owner.path}`;
+}
+
+function pathInRoot(owner: ModelOwner): string {
+  return owner.path.startsWith(`${owner.root}/`) ? owner.path.slice(owner.root.length + 1) : owner.path;
+}
+
+function contentUri(monaco: Monaco, absolute: string, text: string): MonacoUri {
+  return monaco.Uri.from({ scheme: "file", path: absolute, query: hashText(text) });
 }
 
 function createModel(monaco: Monaco, text: string, uri: MonacoUri): MonacoModel {

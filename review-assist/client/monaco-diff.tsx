@@ -108,6 +108,7 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
   const [container, setContainer] = useState<object | null>(null);
   const [editors, setEditors] = useState<Editors | null>(null);
   const [settled, setSettled] = useState<Editors | null>(null);
+  const [laidOut, setLaidOut] = useState<BlockSides | null>(null);
   const [nativeFirst, setNativeFirst] = useState(() => !reviewMonaco.loaded);
   const [height, setHeight] = useState(() => estimateHeight(block));
   const [failed, setFailed] = useState(false);
@@ -204,10 +205,14 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
           const texts = (side: Side) => side.lines.map((line) => line.text);
           reviewMonaco.showRegions(original, syntaxRegions(sides.changes, syntax, texts(sides.original), texts(sides.modified)));
         }
-        diffed = diff.onDidUpdateDiff(() => setSettled(editors));
+        diffed = diff.onDidUpdateDiff(() => {
+          setSettled(editors);
+          setLaidOut(sides);
+        });
         diff.setModel({ original, modified });
       } else {
         setSettled(editors);
+        setLaidOut(sides);
         const shown = single === "original" ? sides.original : sides.modified;
         const editor = editors.original ?? editors.modified;
         editor?.setModel(original ?? modified);
@@ -306,6 +311,8 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
   const revealed = useRef<number | null>(null);
   useEffect(() => {
     if (reveal == null || !visible || editors == null || disposed.current.has(editors) || revealed.current === reveal.nonce) return;
+    // Until these sides are diffed, a folded region the line sits in could still fold over it.
+    if (laidOut !== sides) return;
     revealed.current = reveal.nonce;
     latest.current.props.onRevealed(reveal.nonce);
     const at = revealAt(editors, sides, reveal.line);
@@ -315,6 +322,8 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
       { range: lineRange(at.line), options: { isWholeLine: true, className: "rangeHighlight" } },
     ]);
     setTimeout(() => live() && flash.clear(), REVEAL_FLASH_MS);
+    // An unchanged line may sit in a folded-away region, which the diff editor unfolds for the cursor.
+    at.editor.setPosition({ lineNumber: at.line, column: 1 });
     let placed: number | null = null;
     const place = (): void => {
       // Stop once the reader has scrolled elsewhere.
@@ -326,7 +335,7 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
     place();
     // Rows above remeasure, and a new model's diff lays out, after the first jump.
     for (const delay of REVEAL_SETTLE_MS) setTimeout(place, delay);
-  }, [reveal, visible, editors, sides, viewport]);
+  }, [reveal, visible, editors, sides, laidOut, viewport]);
 
   useEffect(() => {
     const editor = editors?.modified ?? editors?.original;

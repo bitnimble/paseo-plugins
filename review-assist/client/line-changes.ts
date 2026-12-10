@@ -63,6 +63,22 @@ export function blockHolds(block: FileBlock, target: ReviewLine): boolean {
   );
 }
 
+/** Where to show `target`: the block changing it, else any showing its file; in section `preferred` where either is. */
+export function blockFor(
+  sections: readonly (readonly FileBlock[])[],
+  target: ReviewLine,
+  preferred: number,
+): { section: number; block: number } | null {
+  const find = (matches: (block: FileBlock) => boolean): { section: number; block: number } | null => {
+    for (const section of [preferred, ...sections.keys()]) {
+      const block = sections[section]?.findIndex(matches) ?? -1;
+      if (block >= 0) return { section, block };
+    }
+    return null;
+  };
+  return find((block) => blockHolds(block, target)) ?? find((block) => block.file.path === target.path);
+}
+
 function fileLineChanges(file: DiffFile): LineChanges {
   const added = new Set<number>();
   const removed = new Map<number, RemovedLines>();

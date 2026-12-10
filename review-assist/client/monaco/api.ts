@@ -144,6 +144,7 @@ export interface MessageController {
 export interface ReferencesController {
   readonly _widget: ReferencesWidget | undefined;
   _model: ReferencesModel | undefined;
+  closeWidget(focusEditor?: boolean): void;
 }
 
 export interface ReferencesWidget {

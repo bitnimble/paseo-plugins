@@ -9,7 +9,7 @@ import { type CommentStore, useCommentDrafts } from "../kit/client/use-comment-d
 import { ScrollLock } from "../kit/client/zoomable-image";
 import { type FileBlock, blockChanges, blockLines } from "../kit/shared/blocks";
 import type { DraftComment } from "../kit/shared/protocol";
-import { CAPPED_CHANGES, MORE_CHANGES_STEP } from "../kit/shared/sides";
+import { CAPPED_CHANGES } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
 import { CODE_LINE_HEIGHT, FILE_HEADER_HEIGHT, createStyles } from "./diff-styles";
 import { FileBlockView } from "./file-block";
@@ -106,8 +106,8 @@ export function DiffList(props: DiffListProps) {
     setFolding(({ base, overrides }) => ({ base, overrides: new Map(overrides).set(key, collapsed) }));
   }, []);
 
-  const showMore = useCallback(
-    (key: string, shown: number) => setChangeLimits((limits) => new Map(limits).set(key, shown + MORE_CHANGES_STEP)),
+  const setChangeLimit = useCallback(
+    (key: string, limit: number) => setChangeLimits((limits) => new Map(limits).set(key, limit)),
     [],
   );
   const [visualViews, setVisualViews] = useState<ReadonlyMap<string, VisualView>>(new Map());
@@ -258,7 +258,7 @@ export function DiffList(props: DiffListProps) {
             overflowHost={overflowHost}
             collapsed={collapsed}
             changeLimit={changeLimits.get(foldKey) ?? CAPPED_CHANGES}
-            onShowMore={showMore}
+            onChangeLimit={setChangeLimit}
             visual={visualViews.get(foldKey) ?? defaultVisualView(item.file)}
             onVisual={setVisualView}
             viewed={isViewed}

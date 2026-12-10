@@ -175,6 +175,14 @@ export function changesThrough(
   return through;
 }
 
+/** The smallest change limit that shows `line` of the file's `side`, changed or not. */
+export function changesToShow(block: FileBlock, ignoreWhitespace: boolean, side: "old" | "new", line: number): number {
+  return changesThrough(block, ignoreWhitespace, (shown) => {
+    const number = side === "new" ? shown.newNumber : shown.oldNumber;
+    return number != null && number <= line;
+  });
+}
+
 /** The block's own changes with a few lines of context, cut into hunks the way git would. */
 export function blockHunks(
   block: FileBlock,

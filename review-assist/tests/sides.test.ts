@@ -10,6 +10,7 @@ import {
   blockHunks,
   blockSides,
   changesThrough,
+  changesToShow,
   hunksOf,
   shownChangeCount,
   takeChanges,
@@ -354,4 +355,21 @@ test("a file of a pruned tree is rebuilt from the diff's base", async () => {
   }
   await assert.rejects(trees.read(snapshot.root, pruned, "untouched.txt"));
   await assert.rejects(new TreeFiles().read(snapshot.root, pruned, "edits.txt"));
+});
+
+test("the change limit to show a line reaches past the changes before it, for unchanged lines between and after hunks too", () => {
+  const limits = [1, 14, 21, 28].map((line) => changesToShow(multiHunk, false, "new", line));
+  assert.deepEqual(limits, [0, 4, 10, 10]);
+  for (const [i, line] of [1, 14, 21, 28].entries()) {
+    const sides = blockSides(multiHunk, MULTI_HUNK_TEXT, false, limits[i]);
+    assert.ok(
+      sides.modified.lines.some((shown) => shown.newNumber === line),
+      `line ${line} shown at limit ${limits[i]}`,
+    );
+  }
+  assert.equal(blockSides(multiHunk, MULTI_HUNK_TEXT, false, changesToShow(multiHunk, false, "new", 14)).cut, true);
+  assert.deepEqual(
+    [2, 14, 21].map((line) => changesToShow(multiHunk, false, "old", line)),
+    [2, 4, 10],
+  );
 });

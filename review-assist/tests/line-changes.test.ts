@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockHolds, changesInModel, diffLineChanges } from "../client/line-changes";
+import { blockFor, blockHolds, changesInModel, diffLineChanges } from "../client/line-changes";
 import { fullBlocks } from "../kit/shared/blocks";
 import { parseDiff } from "../kit/shared/diff";
 
@@ -98,6 +98,17 @@ test("a block holds the changed lines of its chunks, on their side", () => {
   assert.equal(blockHolds(block, { path: "b.ts", side: "new", line: 2 }), false);
   const [first] = block.chunks;
   assert.equal(blockHolds({ ...block, chunks: [{ ...first, start: 0, end: 2 }] }, { path: "a.ts", side: "new", line: 2 }), false);
+});
+
+test("a line shows in the block changing it, else in one showing its file, preferring the given section", () => {
+  const [block] = fullBlocks(DIFF);
+  const [first] = block.chunks;
+  const other = { ...block, chunks: [] };
+  const sections = [[other], [block], [other]];
+  assert.deepEqual(blockFor(sections, { path: "a.ts", side: "new", line: 2 }, 2), { section: 1, block: 0 });
+  assert.deepEqual(blockFor(sections, { path: "a.ts", side: "new", line: 1 }, 2), { section: 2, block: 0 });
+  assert.deepEqual(blockFor(sections, { path: "a.ts", side: "new", line: 1 }, 0), { section: 0, block: 0 });
+  assert.equal(blockFor([[{ ...block, chunks: [first] }]], { path: "b.ts", side: "new", line: 1 }, 0), null);
 });
 
 test("removals split by an addition each start at their own old line", () => {

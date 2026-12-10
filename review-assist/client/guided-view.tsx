@@ -14,7 +14,7 @@ import type { GuideRecord } from "../shared/protocol";
 import type { ViewOptions } from "../shared/settings";
 import { treeOrder } from "../shared/tree";
 import type { FileViewing, FoldCommand, RestorePoint, ScrollTarget } from "./diff-list";
-import { type ReviewLine, blockHolds } from "./line-changes";
+import { type ReviewLine, blockFor } from "./line-changes";
 import { reviewMonaco } from "./monaco/review-monaco";
 import { FileList, Filtered, UnlessFolded, useCurrentBlock } from "./panes";
 import { ReviewSplit } from "./review-split";
@@ -274,10 +274,8 @@ function Sections({
   };
   const jump = useRef((_target: ReviewLine): void => undefined);
   jump.current = (target) => {
-    for (const [sectionIndex, sectionBlocks] of blocksBySection.entries()) {
-      const blockIndex = sectionBlocks.findIndex((block) => blockHolds(block, target));
-      if (blockIndex >= 0) return go(sectionIndex, blockIndex, { side: target.side, line: target.line });
-    }
+    const at = blockFor(blocksBySection, target, continuous ? topSection : index);
+    if (at != null) go(at.section, at.block, { side: target.side, line: target.line });
   };
   useEffect(() => reviewMonaco.handleJumps(source.root, (target) => jump.current(target)), [source.root]);
 

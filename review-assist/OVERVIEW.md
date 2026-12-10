@@ -70,8 +70,10 @@ and hover for its type; a peek into a file the review changes marks its added li
 removed ones, as the diff does. To comment on one of those changes, press the arrow that appears in
 the peek's gutter beside it, or right-click it and choose **Go to Line in Review**: the review jumps to
 the file in that line's section, expanding it if it was collapsed, and on to the line itself, marked
-briefly, wherever Monaco shows the file's text. All this goes through a language server the daemon
-runs for the repository:
+briefly, wherever Monaco shows the file's text. Opening a peeked definition in a file the review changes,
+by double-clicking it, goes the same way to that line, changed or not, showing more of the file if it
+was cut short. A peek shows each file as the language server read it, read afresh for every peek. All
+this goes through a language server the daemon runs for the repository:
 `typescript-language-server`, `pyright-langserver`, `gopls`, `rust-analyzer` or `clangd`, from the
 repository's `node_modules/.bin` or the daemon's `PATH`. Removed lines have no language server
 behind them. On phones and tablets, and while Monaco loads or when it cannot, the panel shows the diff with
