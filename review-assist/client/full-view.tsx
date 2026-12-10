@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { countByPath } from "../kit/client/comments";
 import type { CommentStore } from "../kit/client/use-comment-drafts";
@@ -8,7 +8,8 @@ import type { ParsedDiff } from "../kit/shared/diff";
 import type { ViewOptions } from "../shared/settings";
 import { treeOrder } from "../shared/tree";
 import type { FoldCommand, ScrollTarget } from "./diff-list";
-import type { CodeSource } from "./monaco/review-monaco";
+import { type ReviewLine, blockHolds } from "./line-changes";
+import { type CodeSource, reviewMonaco } from "./monaco/review-monaco";
 import { FileList, useCurrentBlock } from "./panes";
 import { ReviewSplit } from "./review-split";
 import { SCROLL_PERSIST_MS, type ScrollAnchor, useDebouncedCallback, useRestoreGate } from "./scroll-anchor";
@@ -53,6 +54,12 @@ export function FullView({
   const persist = useDebouncedCallback(onScroll, SCROLL_PERSIST_MS, listKey);
   const restoreIndex = scroll == null ? -1 : blocks.findIndex((block) => block.file.path === scroll.path);
   const counts = countByPath(comments.comments);
+  const jump = useRef((_target: ReviewLine): void => undefined);
+  jump.current = (target) => {
+    const blockIndex = blocks.findIndex((block) => blockHolds(block, target));
+    if (blockIndex >= 0) setTarget({ blockIndex, line: { side: target.side, line: target.line }, nonce: Date.now() });
+  };
+  useEffect(() => reviewMonaco.handleJumps(source.root, (target) => jump.current(target)), [source.root]);
 
   if (blocks.length === 0) {
     return (

@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { countByPath } from "../kit/client/comments";
 import { Button, Notice } from "../kit/client/controls";
@@ -14,7 +14,9 @@ import type { GuideRecord } from "../shared/protocol";
 import type { ViewOptions } from "../shared/settings";
 import { treeOrder } from "../shared/tree";
 import type { FileViewing, FoldCommand, RestorePoint, ScrollTarget } from "./diff-list";
-import { FileList, Filtered, useCurrentBlock } from "./panes";
+import { type ReviewLine, blockHolds } from "./line-changes";
+import { reviewMonaco } from "./monaco/review-monaco";
+import { FileList, Filtered, UnlessFolded, useCurrentBlock } from "./panes";
 import { ReviewSplit } from "./review-split";
 import { SCROLL_PERSIST_MS, type ScrollAnchor, useDebouncedCallback, useRestoreGate } from "./scroll-anchor";
 import type { GuideState, LiveDiff } from "./use-review";
@@ -204,6 +206,7 @@ function Sections({
 }) {
   const [target, setTarget] = useState<ScrollTarget | null>(null);
   const [topSection, setTopSection] = useState(0);
+  const [foldedSections, setFoldedSections] = useState<ReadonlySet<string>>(new Set());
   const continuous = view.sections === "continuous";
   const blocksBySection = useMemo(() => {
     const sections = guideBlocks(diff, record.sections);
@@ -259,18 +262,35 @@ function Sections({
   const viewed: FileViewing = { isViewed, setViewed: (block, value) => setBlocksViewed([block], value) };
   const commentCounts = countByPath(comments.comments);
 
-  const go = (next: number, blockIndex?: number) => {
+  const go = (next: number, blockIndex?: number, line?: ScrollTarget["line"]) => {
     onSelect(next);
     onCloseDrawer();
     if (!continuous) {
-      setTarget(blockIndex == null ? null : { blockIndex, nonce: Date.now() });
+      setTarget(blockIndex == null ? null : { blockIndex, line, nonce: Date.now() });
       return;
     }
     const first = sectionOfBlock.indexOf(next);
-    setTarget(first < 0 ? null : { blockIndex: first + (blockIndex ?? 0), nonce: Date.now() });
+    setTarget(first < 0 ? null : { blockIndex: first + (blockIndex ?? 0), line, nonce: Date.now() });
   };
+  const jump = useRef((_target: ReviewLine): void => undefined);
+  jump.current = (target) => {
+    for (const [sectionIndex, sectionBlocks] of blocksBySection.entries()) {
+      const blockIndex = sectionBlocks.findIndex((block) => blockHolds(block, target));
+      if (blockIndex >= 0) return go(sectionIndex, blockIndex, { side: target.side, line: target.line });
+    }
+  };
+  useEffect(() => reviewMonaco.handleJumps(source.root, (target) => jump.current(target)), [source.root]);
 
   const inset = narrow ? 12 : 16;
+  // Ids are positions: a regenerated guide's sections are not the ones folded.
+  const foldKey = (id: string): string => `${record.createdAt}:${id}`;
+  const isFolded = (id: string): boolean => foldedSections.has(foldKey(id));
+  const toggleSectionFolded = (id: string): void =>
+    setFoldedSections((folded) => {
+      const next = new Set(folded);
+      if (!next.delete(foldKey(id))) next.add(foldKey(id));
+      return next;
+    });
   const toggleSectionViewed = (sectionIndex: number) =>
     setBlocksViewed(blocksBySection[sectionIndex], !sectionViewed[sectionIndex]);
   const markSectionViewed = (sectionIndex: number) => {
@@ -379,20 +399,35 @@ function Sections({
               >
                 {sectionIndex + 1}. {item.title}
               </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${isFolded(item.id) ? "Expand" : "Collapse"} section ${item.title}`}
+                accessibilityState={{ expanded: !isFolded(item.id) }}
+                onPress={() => toggleSectionFolded(item.id)}
+                style={{ padding: 6, margin: -6, marginTop: -3 }}
+              >
+                <Icon
+                  name={isFolded(item.id) ? "ChevronRight" : "ChevronDown"}
+                  size={14}
+                  color={theme.colors.foregroundMuted}
+                />
+              </Pressable>
             </Pressable>
-            <FileList
-              theme={theme}
-              layout={view.fileList}
-              indent={22}
-              entries={blocksBySection[sectionIndex].map((block, blockIndex) => ({
-                file: block.file,
-                ...blockCounts(block),
-                viewed: isViewed(block),
-                comments: commentCounts.get(block.file.path),
-                current: block === top.current,
-                onPress: () => go(sectionIndex, blockIndex),
-              }))}
-            />
+            <UnlessFolded folded={isFolded(item.id)}>
+              <FileList
+                theme={theme}
+                layout={view.fileList}
+                indent={22}
+                entries={blocksBySection[sectionIndex].map((block, blockIndex) => ({
+                  file: block.file,
+                  ...blockCounts(block),
+                  viewed: isViewed(block),
+                  comments: commentCounts.get(block.file.path),
+                  current: block === top.current,
+                  onPress: () => go(sectionIndex, blockIndex),
+                }))}
+              />
+            </UnlessFolded>
           </View>
         </Filtered>
       ))}

@@ -192,7 +192,7 @@ function PeekLines({
     scroller.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false });
   };
   const removed = (before: number): ReactNode =>
-    changes?.removed.get(before)?.map((text, i) => (
+    changes?.removed.get(before)?.lines.map((text, i) => (
       <View key={`removed:${before}:${i}`} style={styles.removedRow}>
         <Text style={[styles.number, { width: gutter }]} />
         <Text style={styles.code}>{expandTabs(text)}</Text>

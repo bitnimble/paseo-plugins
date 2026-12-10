@@ -37,6 +37,12 @@ export function Filtered({ paths, children }: { paths: readonly string[]; childr
   return matches == null || paths.some(matches) ? children : null;
 }
 
+/** Hides `children` while `folded`, unless the side pane's filter is narrowing them. */
+export function UnlessFolded({ folded, children }: { folded: boolean; children: ReactNode }) {
+  const filtering = useFileFilter() != null;
+  return folded && !filtering ? null : children;
+}
+
 /** A null `pane` leaves the diff alone, without remounting it. */
 export function Split({
   theme,

@@ -13,6 +13,7 @@ import { CAPPED_CHANGES, MORE_CHANGES_STEP } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
 import { CODE_LINE_HEIGHT, FILE_HEADER_HEIGHT, createStyles } from "./diff-styles";
 import { FileBlockView } from "./file-block";
+import type { ReviewLine } from "./line-changes";
 import type { CodeSource } from "./monaco/review-monaco";
 import { SettledWidth } from "./settled-width";
 import { type VisualView, defaultVisualView } from "./visual-view";
@@ -34,6 +35,12 @@ export interface RestorePoint {
 
 export interface ScrollTarget {
   readonly blockIndex: number;
+  readonly line?: LineReveal["line"];
+  readonly nonce: number;
+}
+
+export interface LineReveal {
+  readonly line: Omit<ReviewLine, "path">;
   readonly nonce: number;
 }
 
@@ -160,13 +167,19 @@ export function DiffList(props: DiffListProps) {
 
   const scrolledTo = useRef<number | null>(null);
   const restoreSuperseded = useRef(false);
+  const [reveal, setReveal] = useState<(LineReveal & { readonly blockIndex: number; readonly path: string }) | null>(null);
+  const onRevealed = useCallback((nonce: number) => setReveal((shown) => (shown?.nonce === nonce ? null : shown)), []);
   useEffect(() => {
     const block = target == null ? undefined : blocks[target.blockIndex];
     if (target == null || block == null || scrolledTo.current === target.nonce) return;
     scrolledTo.current = target.nonce;
     restoreSuperseded.current = true;
     scrollToBlockTop(target.blockIndex);
-  }, [target, blocks, scrollToBlockTop]);
+    if (target.line == null) return;
+    setCollapsed(foldKeyOf(block, target.blockIndex), false);
+    // After the scroll above: the block's own effects would otherwise run first, and be undone by it.
+    setReveal({ blockIndex: target.blockIndex, path: block.file.path, line: target.line, nonce: target.nonce });
+  }, [target, blocks, scrollToBlockTop, setCollapsed]);
 
   const didRestore = useRef(false);
   useEffect(() => {
@@ -254,6 +267,8 @@ export function DiffList(props: DiffListProps) {
             viewed={isViewed}
             comments={fileComments}
             draft={fileDraft}
+            reveal={reveal?.blockIndex === index && reveal.path === item.file.path ? reveal : null}
+            onRevealed={onRevealed}
             actions={actions}
             onCollapse={setCollapsed}
             onViewed={markViewed}

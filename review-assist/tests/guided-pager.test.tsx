@@ -75,13 +75,18 @@ const record: GuideRecord = {
   createdAt: "2026-12-02T00:00:00.000Z",
 };
 
-function renderGuide(narrow: boolean, sections: ViewOptions["sections"], onSection: (index: number) => void): void {
+function renderGuide(
+  narrow: boolean,
+  sections: ViewOptions["sections"],
+  onSection: (index: number) => void,
+  paneShown = false,
+): void {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
       <GuidedView
         theme={theme}
         narrow={narrow}
-        paneShown={false}
+        paneShown={paneShown}
         onCloseDrawer={() => undefined}
         view={{ ...view, sections }}
         onResizePane={() => undefined}
@@ -131,4 +136,16 @@ test("in one scroll, each section's heading steps to the sections either side of
 
   fireEvent.press(previous[1]);
   expect(onSection).toHaveBeenCalledWith(0);
+});
+
+test("a section in the side pane folds its files away, leaving the others", () => {
+  renderGuide(false, "paged", () => undefined, true);
+  expect(screen.getByLabelText("Show a.ts")).toBeTruthy();
+
+  fireEvent.press(screen.getByLabelText("Collapse section First"));
+  expect(screen.queryByLabelText("Show a.ts")).toBeNull();
+  expect(screen.getByLabelText("Show b.ts")).toBeTruthy();
+
+  fireEvent.press(screen.getByLabelText("Expand section First"));
+  expect(screen.getByLabelText("Show a.ts")).toBeTruthy();
 });

@@ -15,6 +15,7 @@ import type { DraftComment } from "../kit/shared/protocol";
 import { blockHunks, changesThrough, shownChangeCount } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
 import { BinaryBody, LfsBody } from "./binary-view";
+import type { LineReveal } from "./diff-list";
 import { type DiffStyles, FILE_HEADER_HEIGHT } from "./diff-styles";
 import { MonacoFileDiff, estimateHeight } from "./monaco-diff";
 import type { CodeSource } from "./monaco/review-monaco";
@@ -43,6 +44,8 @@ interface FileBlockViewProps {
   readonly viewed: boolean | null;
   readonly comments: readonly DraftComment[];
   readonly draft: CommentDraft | null;
+  readonly reveal: LineReveal | null;
+  readonly onRevealed: (nonce: number) => void;
   readonly actions: CommentActions;
   readonly onCollapse: (foldKey: string, collapsed: boolean) => void;
   readonly onViewed: (block: FileBlock, viewed: boolean) => void;
@@ -65,6 +68,8 @@ export const FileBlockView = memo(function FileBlockView({
   viewed,
   comments,
   draft,
+  reveal,
+  onRevealed,
   actions,
   onCollapse,
   onViewed,
@@ -102,7 +107,11 @@ export const FileBlockView = memo(function FileBlockView({
     () => (collapsed || comments.length === 0 ? 0 : changesThrough(block, view.hideWhitespace, onCommentedLine(comments))),
     [block, view.hideWhitespace, collapsed, comments],
   );
-  const limit = Math.max(changeLimit, commentReach);
+  const revealReach = useMemo(
+    () => (collapsed || reveal == null ? 0 : changesThrough(block, view.hideWhitespace, (line) => onLine(line, reveal.line))),
+    [block, view.hideWhitespace, collapsed, reveal],
+  );
+  const limit = Math.max(changeLimit, commentReach, revealReach);
   const shownChanges = useMemo(
     () => (collapsed ? 0 : shownChangeCount(block, view.hideWhitespace)),
     [block, view.hideWhitespace, collapsed],
@@ -239,6 +248,8 @@ export const FileBlockView = memo(function FileBlockView({
         palette={palette}
         overflowHost={overflowHost}
         comments={commentsHere}
+        reveal={reveal}
+        onRevealed={onRevealed}
         changeLimit={limit}
         onShowMore={showMore}
         hidden={hidden}
@@ -247,6 +258,10 @@ export const FileBlockView = memo(function FileBlockView({
     );
   }
 });
+
+function onLine(line: DiffLine, target: LineReveal["line"]): boolean {
+  return (target.side === "new" ? line.newNumber : line.oldNumber) === target.line;
+}
 
 function onCommentedLine(comments: readonly DraftComment[]): (line: DiffLine) => boolean {
   const lines = { old: new Set<number>(), new: new Set<number>() };

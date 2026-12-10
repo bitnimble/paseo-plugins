@@ -4,8 +4,8 @@ import { hashText } from "../../kit/shared/hash";
 import { toHoverMarkdown, toLocations } from "../../shared/lsp";
 import type { LspMethod, MonacoAsset } from "../../shared/protocol";
 import { CODE_LINE_HEIGHT } from "../diff-styles";
-import { type LineChanges, changesInModel } from "../line-changes";
-import { codeLinesNode, createDetachedNode, injectMonaco } from "../web";
+import { type LineChanges, type ReviewLine, changesInModel } from "../line-changes";
+import { codeLinesNode, createDetachedNode, injectMonaco, jumpMarginNode } from "../web";
 import {
   type CodeEditor,
   type DiffEditor,
@@ -23,9 +23,10 @@ import {
   type MonacoRange,
   type MonacoUri,
   type RangeMapping,
+  MESSAGE_CONTROLLER,
   REFERENCES_CONTROLLER,
 } from "./api";
-import { toLspPosition, toMonacoRange } from "./convert";
+import { lineRange, toLspPosition, toMonacoRange } from "./convert";
 import type { SyntaxRegion } from "./syntax-regions";
 import { THEME_NAME, monacoTheme } from "./theme";
 
@@ -69,6 +70,11 @@ const ORIGINAL_SCHEME = "review-original";
 const WARM_UP_TIMEOUT_MS = 10_000;
 const PEEK_SCROLLBAR = { scrollbar: { vertical: "auto", handleMouseWheel: true } } as const;
 const DEFINITIONS_TITLE = "Definitions";
+const ON_UNCHANGED_LINE = "reviewAssistOnUnchangedLine";
+const UNCHANGED_MESSAGE = "This line isn't changed in this review.";
+const JUMP_LABEL = "Go to this line in the review";
+const JUMP_GLYPH = "review-jump-glyph";
+const JUMP_GLYPH_CLASS = `codicon codicon-link-external ${JUMP_GLYPH}`;
 
 class ReviewMonaco {
   private loading: Promise<Monaco> | null = null;
@@ -91,6 +97,9 @@ class ReviewMonaco {
   private lastDefinitions: MonacoLocation[] = [];
   private readonly changes = new Map<string, ReadonlyMap<string, LineChanges>>();
   private readonly peekMarkers = new Set<() => void>();
+  private readonly jumpHandlers = new Map<string, ((target: ReviewLine) => void)[]>();
+  /** By peek editor, a jump to the review from its cursor's line. */
+  private readonly peekJumps = new WeakMap<CodeEditor, () => void>();
 
   connect(bridge: ReviewBridge): void {
     this.bridge = bridge;
@@ -139,6 +148,17 @@ class ReviewMonaco {
     for (const mark of this.peekMarkers) mark();
     return () => {
       if (this.changes.get(root) === changes) this.changes.delete(root);
+    };
+  }
+
+  /** Peeks into files in `root` go to their changed lines in the review through `jump`, the latest view's. */
+  handleJumps(root: string, jump: (target: ReviewLine) => void): () => void {
+    const handlers = [...(this.jumpHandlers.get(root) ?? []), jump];
+    this.jumpHandlers.set(root, handlers);
+    return () => {
+      const rest = (this.jumpHandlers.get(root) ?? []).filter((handler) => handler !== jump);
+      if (rest.length > 0) this.jumpHandlers.set(root, rest);
+      else this.jumpHandlers.delete(root);
     };
   }
 
@@ -241,8 +261,16 @@ class ReviewMonaco {
         // constructor, before the embedded editor's own options exist.
         queueMicrotask(() => {
           editor.updateOptions(PEEK_SCROLLBAR);
-          this.markChanges(editor);
+          this.markChanges(monaco, editor);
         });
+      }),
+      monaco.editor.addEditorAction({
+        id: "review-assist.goToLineInReview",
+        label: "Go to Line in Review",
+        contextMenuGroupId: "navigation",
+        contextMenuOrder: 0,
+        precondition: `inReferenceSearchEditor && !${ON_UNCHANGED_LINE}`,
+        run: (editor) => this.peekJumps.get(editor)?.(),
       }),
       // Standalone Monaco opens no other file from a peek's editor.
       monaco.editor.registerEditorOpener({
@@ -251,42 +279,83 @@ class ReviewMonaco {
     );
   }
 
-  private markChanges(editor: CodeEditor): void {
+  private markChanges(monaco: Monaco, editor: CodeEditor): void {
+    const { GUTTER_VIEW_ZONE, CONTENT_VIEW_ZONE } = monaco.editor.MouseTargetType;
     const added = editor.createDecorationsCollection();
+    const glyph = editor.createDecorationsCollection();
+    let glyphLine: number | undefined;
+    const showGlyph = (line: number | undefined): void => {
+      if (line === glyphLine) return;
+      glyphLine = line;
+      glyph.set(
+        line == null
+          ? []
+          : [{ range: lineRange(line), options: { glyphMarginClassName: JUMP_GLYPH_CLASS, glyphMarginHoverMessage: { value: JUMP_LABEL } } }],
+      );
+    };
+    // Internal: without it the menu item shows on every line, and says so on an unchanged one.
+    const onUnchangedLine = editor._contextKeyService?.createKey?.(ON_UNCHANGED_LINE, false);
+    const markCursorLine = (): void => onUnchangedLine?.set(!jumps.has(editor.getPosition()?.lineNumber ?? 0));
     let zones: string[] = [];
+    let jumps = new Map<number, () => void>();
+    const jumpAt = (line: number | undefined): (() => void) | undefined => (line == null ? undefined : jumps.get(line));
     const mark = (): void => {
       const changes = this.changesIn(editor.getModel());
+      const jump =
+        (target: Omit<ReviewLine, "path">): (() => void) =>
+        (): void => {
+          if (changes != null) this.jumpHandlers.get(changes.root)?.slice(-1)[0]?.({ ...target, path: changes.path });
+        };
+      jumps = new Map(changes?.added.map(({ modelLine, line }) => [modelLine, jump({ side: "new", line })]));
+      showGlyph(undefined);
+      markCursorLine();
       added.set(
-        changes.added.map((line) => ({
-          range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 },
+        [...jumps.keys()].map((line) => ({
+          range: lineRange(line),
           options: { isWholeLine: true, className: "line-insert", marginClassName: "gutter-insert" },
         })),
       );
       editor.changeViewZones((accessor) => {
         for (const id of zones) accessor.removeZone(id);
-        zones = changes.removed.map(({ afterLine, lines }) =>
+        zones = (changes?.removed ?? []).map(({ afterLine, oldStart, lines }) =>
           accessor.addZone({
             afterLineNumber: afterLine,
             heightInPx: lines.length * CODE_LINE_HEIGHT,
             domNode: codeLinesNode(lines, "line-delete"),
-            marginDomNode: codeLinesNode([], "gutter-delete"),
+            marginDomNode: jumpMarginNode(JUMP_LABEL, jump({ side: "old", line: oldStart })),
           }),
         );
       });
     };
+    editor.onMouseMove(({ target }) => {
+      const inZone = target.type === GUTTER_VIEW_ZONE || target.type === CONTENT_VIEW_ZONE;
+      const line = inZone ? undefined : target.position?.lineNumber;
+      showGlyph(line != null && jumps.has(line) ? line : undefined);
+    });
+    editor.onMouseLeave(() => showGlyph(undefined));
+    editor.onMouseDown(({ target }) => {
+      if (target.element?.classList.contains(JUMP_GLYPH) === true) jumpAt(target.position?.lineNumber)?.();
+    });
+    editor.onDidChangeCursorPosition(markCursorLine);
+    this.peekJumps.set(editor, () => {
+      const position = editor.getPosition();
+      const jump = jumpAt(position?.lineNumber);
+      if (jump != null) jump();
+      else if (position != null) editor.getContribution(MESSAGE_CONTROLLER)?.showMessage(UNCHANGED_MESSAGE, position);
+    });
     editor.onDidChangeModel(mark);
     this.peekMarkers.add(mark);
     editor.onDidDispose(() => this.peekMarkers.delete(mark));
     mark();
   }
 
-  /** The review's changes to the file `model` holds, in its lines. */
-  private changesIn(model: MonacoModel | null): ReturnType<typeof changesInModel> {
+  /** The review's changes to the file `model` holds, in its lines; null outside the review. */
+  private changesIn(model: MonacoModel | null): (ReturnType<typeof changesInModel> & { root: string; path: string }) | null {
     const owner = model == null ? undefined : this.owners.get(model.uri.toString());
-    if (owner == null) return { added: [], removed: [] };
+    if (owner == null) return null;
     const path = owner.path.startsWith(`${owner.root}/`) ? owner.path.slice(owner.root.length + 1) : owner.path;
     const changes = this.changes.get(owner.root)?.get(path);
-    return changes == null ? { added: [], removed: [] } : changesInModel(changes, owner.treeLines);
+    return changes == null ? null : { ...changesInModel(changes, owner.treeLines), root: owner.root, path };
   }
 
   private async repeek(

@@ -20,6 +20,7 @@ import { type FileBlock, blockLines } from "../kit/shared/blocks";
 import { detailsOf } from "../kit/shared/errors";
 import { type BlockSides, CONTEXT_LINES, type Side, blockSides } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
+import type { LineReveal } from "./diff-list";
 import { CODE_FONT_SIZE, CODE_LINE_HEIGHT } from "./diff-styles";
 import type {
   CodeEditor,
@@ -32,6 +33,7 @@ import type {
   MonacoRange,
 } from "./monaco/api";
 import { CommentZones, type ZoneSpec } from "./monaco/comment-zones";
+import { lineRange } from "./monaco/convert";
 import { type CodeSource, reviewMonaco } from "./monaco/review-monaco";
 import { syntaxRegions } from "./monaco/syntax-regions";
 import { THEME_NAME } from "./monaco/theme";
@@ -40,6 +42,9 @@ import { asEditorContainer, asOverflowHost, keepMovedCodeCompare, scrollSideways
 import { ContentTop, PinnedHeight, useViewport } from "./windowed-rows";
 
 const SCROLLBAR_SIZE = 10;
+const REVEAL_LINES_ABOVE = 3;
+const REVEAL_FLASH_MS = 1500;
+const REVEAL_SETTLE_MS = [120, 400];
 const SPLIT_MIN_WIDTH = 560;
 const CARD_HEIGHT_ESTIMATE = 96;
 const CARDS_CLIP = { reviewcards: "" } as const;
@@ -76,6 +81,9 @@ interface MonacoFileDiffProps {
   /** Outside the list's transformed scroll content, which offsets the diff editor's `position: fixed` hovers. */
   readonly overflowHost: object;
   readonly comments: FileComments;
+  readonly reveal: LineReveal | null;
+  /** Called once `reveal` is shown, or found absent, so it is not shown again on a remount. */
+  readonly onRevealed: (nonce: number) => void;
   readonly changeLimit: number;
   readonly onShowMore: () => void;
   readonly hidden: number;
@@ -292,6 +300,34 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
     };
   }, [editors, visible, viewport, slotTop, pinned, height, frameHeight]);
 
+  const { reveal } = props;
+  const placement = useRef({ slotTop, pinned });
+  placement.current = { slotTop, pinned };
+  const revealed = useRef<number | null>(null);
+  useEffect(() => {
+    if (reveal == null || !visible || editors == null || disposed.current.has(editors) || revealed.current === reveal.nonce) return;
+    revealed.current = reveal.nonce;
+    latest.current.props.onRevealed(reveal.nonce);
+    const at = revealAt(editors, sides, reveal.line);
+    if (at == null) return;
+    const live = (): boolean => !disposed.current.has(editors);
+    const flash = at.editor.createDecorationsCollection([
+      { range: lineRange(at.line), options: { isWholeLine: true, className: "rangeHighlight" } },
+    ]);
+    setTimeout(() => live() && flash.clear(), REVEAL_FLASH_MS);
+    let placed: number | null = null;
+    const place = (): void => {
+      // Stop once the reader has scrolled elsewhere.
+      if (!live() || (placed != null && Math.abs(viewport.offset() - placed) > 1)) return;
+      const { slotTop, pinned } = placement.current;
+      placed = slotTop + at.editor.getTopForLineNumber(at.line) - pinned - REVEAL_LINES_ABOVE * CODE_LINE_HEIGHT;
+      viewport.scrollTo(placed);
+    };
+    place();
+    // Rows above remeasure, and a new model's diff lays out, after the first jump.
+    for (const delay of REVEAL_SETTLE_MS) setTimeout(place, delay);
+  }, [reveal, visible, editors, sides, viewport]);
+
   useEffect(() => {
     const editor = editors?.modified ?? editors?.original;
     if (editors == null || editor == null || container == null || disposed.current.has(editors)) return;
@@ -503,8 +539,15 @@ function selectedLines(selection: MonacoRange | null, line: number): [number, nu
   return line >= start && line <= end ? [start, end] : [line, line];
 }
 
-function lineRange(start: number, end: number): MonacoRange {
-  return { startLineNumber: start, startColumn: 1, endLineNumber: end, endColumn: 1 };
+/**
+ * The editor and line showing `target`. Inline as well as side by side, as the original editor stays laid out
+ * as the removed lines' number column, aligned with them.
+ */
+function revealAt(editors: Editors, sides: BlockSides, target: LineReveal["line"]): { editor: CodeEditor; line: number } | null {
+  const name: SideName = target.side === "new" ? "modified" : "original";
+  const index = sides[name].lines.findIndex((line) => (target.side === "new" ? line.newNumber : line.oldNumber) === target.line);
+  const editor = editors[name];
+  return index < 0 || editor == null ? null : { editor, line: index + 1 };
 }
 
 /** One per line: a first-line decoration marks only the first line of its range. */

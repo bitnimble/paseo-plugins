@@ -148,7 +148,7 @@ test("long-pressing a word peeks at its definition under its line", async () => 
 });
 
 test("a peek into a changed file shows the review's removed lines", async () => {
-  renderBody("project", new Map([["src/lib.ts", { added: new Set([2]), removed: new Map([[3, ["  log(name);"]]]) }]]));
+  renderBody("project", new Map([["src/lib.ts", { added: new Set([2]), removed: new Map([[3, { oldStart: 3, lines: ["  log(name);"] }]]) }]]));
   fireEvent(screen.getAllByText("greet")[1], "longPress");
   await screen.findByText("export function greet(name: string): string {");
 

@@ -49,12 +49,12 @@ them.
 
 **Mark section viewed**, beneath a section, ticks every file in it, and one at a time moves on to
 the next section. The circle beside a section's title in the side pane ticks them or clears them
-without leaving your place.
+without leaving your place, and the arrow at the title's end folds the section's files away.
 
 When the panel is too narrow to hold the side pane beside a readable diff, as on a phone or in
 Paseo's sidebar, the layout is always unified. The toolbar's button at the left opens the side pane
-over the diff, with the file you are reading highlighted, and in a guided review its section; it closes when you jump to a section or
-file, or press beside it.
+over the diff, with the file you are reading highlighted, and in a guided review its section; it
+closes when you jump to a section or file, or press beside it.
 
 With **Syntax-aware diffs** on in the plugin's settings, and
 [difftastic](https://difftastic.wilfred.me.uk/)'s `difft` on the daemon's `PATH`, the tokens that
@@ -67,7 +67,11 @@ unchanged lines. With syntax-aware diffs its changed lines are git's, as the sec
 them Monaco diffs the file itself. Once you trust the project, Ctrl/Cmd+click a symbol to peek at its definition,
 scroll the peek, and Ctrl/Cmd+click inside it to follow the next definition in the same peek,
 and hover for its type; a peek into a file the review changes marks its added lines and shows its
-removed ones, as the diff does. All this goes through a language server the daemon runs for the repository:
+removed ones, as the diff does. To comment on one of those changes, press the arrow that appears in
+the peek's gutter beside it, or right-click it and choose **Go to Line in Review**: the review jumps to
+the file in that line's section, expanding it if it was collapsed, and on to the line itself, marked
+briefly, wherever Monaco shows the file's text. All this goes through a language server the daemon
+runs for the repository:
 `typescript-language-server`, `pyright-langserver`, `gopls`, `rust-analyzer` or `clangd`, from the
 repository's `node_modules/.bin` or the daemon's `PATH`. Removed lines have no language server
 behind them. On phones and tablets, and while Monaco loads or when it cannot, the panel shows the diff with

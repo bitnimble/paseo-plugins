@@ -8,9 +8,15 @@ import type { CodeEditor, EditorContainer, Monaco } from "./monaco/api";
 // This plugin typechecks without the DOM library.
 interface ElementNode {
   id: string;
+  title: string;
   textContent: string;
   classList: { add(...names: string[]): void };
   appendChild(child: ElementNode): void;
+  setAttribute(name: string, value: string): void;
+  addEventListener(
+    type: "pointerdown" | "keydown",
+    listener: (event: { readonly key?: string; preventDefault(): void; stopPropagation(): void }) => void,
+  ): void;
 }
 
 interface ScriptElement {
@@ -104,6 +110,11 @@ const EXTRA_CSS = `
 .monaco-editor .reference-zone-widget .ref-tree .reference { font-family: ${MONOSPACE}; }
 .review-code-lines { font-family: ${MONOSPACE}; font-size: ${CODE_FONT_SIZE}px; line-height: ${CODE_LINE_HEIGHT}px; white-space: pre; tab-size: 4; }
 .review-code-lines > div { min-height: ${CODE_LINE_HEIGHT}px; }
+.review-jump-glyph { cursor: pointer; opacity: 0.8; }
+.review-jump-glyph:hover { opacity: 1; }
+.review-jump-margin { z-index: 1; } /* else the margin's overlays cover it */
+.review-jump-margin .review-jump-glyph { opacity: 0; width: 18px; height: ${CODE_LINE_HEIGHT}px; line-height: ${CODE_LINE_HEIGHT}px; text-align: center; }
+.review-jump-margin:hover .review-jump-glyph, .review-jump-margin .review-jump-glyph:focus-visible { opacity: 1; }
 `;
 
 /** Backs the `STICKY` data attribute; idempotent. */
@@ -211,6 +222,32 @@ export function codeLinesNode(lines: readonly string[], className: string): Edit
     row.textContent = line;
     node.appendChild(row);
   }
+  return asEditorContainer(node);
+}
+
+/** A removed block's margin, with a jump button shown on hover. */
+export function jumpMarginNode(label: string, onJump: () => void): EditorContainer {
+  const node = document.createElement("div");
+  node.classList.add("gutter-delete", "review-jump-margin");
+  const button = document.createElement("div");
+  button.classList.add("codicon", "codicon-link-external", "review-jump-glyph");
+  button.title = label;
+  button.setAttribute("role", "button");
+  button.setAttribute("aria-label", label);
+  button.setAttribute("tabindex", "0");
+  // Not mousedown: Monaco's pointerdown handler cancels it.
+  button.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onJump();
+  });
+  button.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onJump();
+  });
+  node.appendChild(button);
   return asEditorContainer(node);
 }
 

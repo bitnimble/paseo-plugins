@@ -64,6 +64,7 @@ export interface ViewZoneAccessor {
 
 export interface EditorMouseEvent {
   readonly target: {
+    readonly type: number;
     readonly position: MonacoPosition | null;
     readonly element: { readonly classList: { contains(name: string): boolean } } | null;
   };
@@ -76,6 +77,7 @@ export interface Decoration {
     className?: string;
     marginClassName?: string;
     glyphMarginClassName?: string;
+    glyphMarginHoverMessage?: { value: string };
     firstLineDecorationClassName?: string;
   };
 }
@@ -103,6 +105,11 @@ export interface CodeEditor {
   setScrollLeft(scrollLeft: number): void;
   getSelection(): MonacoRange | null;
   setPosition(position: MonacoPosition): void;
+  getPosition(): MonacoPosition | null;
+  getTopForLineNumber(lineNumber: number): number;
+  onDidChangeCursorPosition(listener: () => void): IDisposable;
+  /** Internal to Monaco: only a standalone editor has `createContextKey`, which a peek's editor is not. */
+  readonly _contextKeyService?: { createKey?(key: string, defaultValue: boolean): { set(value: boolean): void } };
   getDomNode(): object | null;
   getTargetAtClientPoint(clientX: number, clientY: number): EditorMouseEvent["target"] | null;
   onDidContentSizeChange(listener: () => void): IDisposable;
@@ -119,12 +126,19 @@ export interface CodeEditor {
   onDidChangeConfiguration(listener: () => void): IDisposable;
   /** Internal to Monaco: absent from its typings. */
   getContribution(id: typeof REFERENCES_CONTROLLER): ReferencesController | null;
+  getContribution(id: typeof MESSAGE_CONTROLLER): MessageController | null;
   /** Internal to Monaco: only an editor embedded in another's peek has it. */
   getParentEditor?(): CodeEditor;
   dispose(): void;
 }
 
 export const REFERENCES_CONTROLLER = "editor.contrib.referencesController";
+export const MESSAGE_CONTROLLER = "editor.contrib.messageController";
+
+/** Internal to Monaco: the small note it shows at a position, as for "No definition found". */
+export interface MessageController {
+  showMessage(message: string, position: MonacoPosition): void;
+}
 
 /** Internal to Monaco: the peek a definition opens. */
 export interface ReferencesController {
@@ -208,6 +222,15 @@ export interface Monaco {
     getModel(uri: MonacoUri): MonacoModel | null;
     getEditors(): CodeEditor[];
     onDidCreateEditor(listener: (editor: CodeEditor) => void): IDisposable;
+    readonly MouseTargetType: { readonly GUTTER_VIEW_ZONE: number; readonly CONTENT_VIEW_ZONE: number };
+    addEditorAction(action: {
+      id: string;
+      label: string;
+      contextMenuGroupId?: string;
+      contextMenuOrder?: number;
+      precondition?: string;
+      run(editor: CodeEditor): void;
+    }): IDisposable;
     registerEditorOpener(opener: {
       openCodeEditor(source: CodeEditor, resource: MonacoUri, selection: MonacoRange | MonacoPosition | undefined): Promise<boolean>;
     }): IDisposable;
