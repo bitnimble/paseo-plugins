@@ -17,6 +17,7 @@ import {
   monacoRpc,
   syntaxDiffRpc,
 } from "../shared/protocol";
+import type { LineChanges } from "./line-changes";
 import { type CodeSource, reviewMonaco } from "./monaco/review-monaco";
 import type { FileSyntax } from "./syntax";
 import { isMonacoSupported } from "./web";
@@ -79,7 +80,9 @@ export function useSyntaxDiff(path: string, original: string, modified: string, 
 }
 
 /** Connects Monaco to the daemon and starts loading it; `features` adds language features for its root's files. */
-export function useCodeIntelligence(features: { projectId: string; root: string } | null): void {
+export function useCodeIntelligence(
+  features: { projectId: string; root: string; changes: ReadonlyMap<string, LineChanges> } | null,
+): void {
   const read = usePackedRpc(fileRpc);
   const lsp = usePackedRpc(lspRpc);
   const lease = useRpc(leaseRpc);
@@ -125,4 +128,7 @@ export function useCodeIntelligence(features: { projectId: string; root: string 
       void lease({ projectId, root, leaseId, action: "release" }).catch(() => undefined);
     };
   }, [projectId, root, lease]);
+
+  const changes = features?.changes ?? null;
+  useEffect(() => (root == null || changes == null ? undefined : reviewMonaco.showChanges(root, changes)), [root, changes]);
 }

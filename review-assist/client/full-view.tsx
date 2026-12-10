@@ -9,7 +9,7 @@ import type { ViewOptions } from "../shared/settings";
 import { treeOrder } from "../shared/tree";
 import type { FoldCommand, ScrollTarget } from "./diff-list";
 import type { CodeSource } from "./monaco/review-monaco";
-import { FileList } from "./panes";
+import { FileList, useCurrentBlock } from "./panes";
 import { ReviewSplit } from "./review-split";
 import { SCROLL_PERSIST_MS, type ScrollAnchor, useDebouncedCallback, useRestoreGate } from "./scroll-anchor";
 
@@ -48,6 +48,7 @@ export function FullView({
   }, [diff, view.fileList]);
   const [target, setTarget] = useState<ScrollTarget | null>(null);
   const listKey = narrow ? "narrow" : "wide";
+  const top = useCurrentBlock(listKey, blocks);
   const gate = useRestoreGate(listKey);
   const persist = useDebouncedCallback(onScroll, SCROLL_PERSIST_MS, listKey);
   const restoreIndex = scroll == null ? -1 : blocks.findIndex((block) => block.file.path === scroll.path);
@@ -74,11 +75,12 @@ export function FullView({
         <FileList
           theme={theme}
           layout={view.fileList}
-          entries={blocks.map(({ file }, blockIndex) => ({
-            file,
-            additions: file.additions,
-            deletions: file.deletions,
-            comments: counts.get(file.path),
+          entries={blocks.map((block, blockIndex) => ({
+            file: block.file,
+            additions: block.file.additions,
+            deletions: block.file.deletions,
+            comments: counts.get(block.file.path),
+            current: block === top.current,
             onPress: () => {
               setTarget({ blockIndex, nonce: Date.now() });
               onCloseDrawer();
@@ -95,6 +97,7 @@ export function FullView({
       restoreReady={stateLoaded}
       onRestored={gate.markRestored}
       onTopBlock={(blockIndex, within) => {
+        top.onTop(blocks[blockIndex]);
         if (gate.hasRestored()) persist({ path: blocks[blockIndex].file.path, within });
       }}
     />

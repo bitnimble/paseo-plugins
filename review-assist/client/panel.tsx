@@ -15,6 +15,7 @@ import type { FoldCommand } from "./diff-list";
 import { FullView } from "./full-view";
 import { GuidedView } from "./guided-view";
 import { ModeMenu } from "./mode-menu";
+import { type LineChanges, diffLineChanges } from "./line-changes";
 import { fitsPane } from "./panes";
 import { LanguageFeatures } from "./peek";
 import { type ScrollAnchor, scrollAnchorSchema } from "./scroll-anchor";
@@ -111,7 +112,11 @@ function Review({ theme, layout, workspaceId, navigation, tab: panelTab }: Plugi
   const [trustPrompt, setTrustPrompt] = useState(false);
   const trusted = review.trust === "trusted";
   const projectId = workspace?.projectId;
-  const languageFeatures = useMemo(() => (trusted && projectId != null ? { projectId } : null), [trusted, projectId]);
+  const changes = useMemo(() => (live.status === "ready" ? diffLineChanges(live.diff) : new Map<string, LineChanges>()), [live]);
+  const languageFeatures = useMemo(
+    () => (trusted && projectId != null ? { projectId, changes } : null),
+    [trusted, projectId, changes],
+  );
   useCodeIntelligence(
     languageFeatures != null && live.status === "ready" ? { ...languageFeatures, root: live.source.root } : null,
   );

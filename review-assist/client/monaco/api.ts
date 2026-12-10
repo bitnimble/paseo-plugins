@@ -49,6 +49,7 @@ export interface ViewZone {
   afterLineNumber: number;
   heightInPx: number;
   domNode: EditorContainer;
+  marginDomNode?: EditorContainer;
   ordinal?: number;
   suppressMouseDown?: boolean;
   showInHiddenAreas?: boolean;
@@ -105,6 +106,8 @@ export interface CodeEditor {
   getDomNode(): object | null;
   getTargetAtClientPoint(clientX: number, clientY: number): EditorMouseEvent["target"] | null;
   onDidContentSizeChange(listener: () => void): IDisposable;
+  onDidChangeModel(listener: () => void): IDisposable;
+  onDidDispose(listener: () => void): IDisposable;
   onDidScrollChange(listener: (event: { scrollTop: number }) => void): IDisposable;
   onMouseMove(listener: (event: EditorMouseEvent) => void): IDisposable;
   onMouseLeave(listener: () => void): IDisposable;

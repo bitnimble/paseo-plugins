@@ -2,13 +2,15 @@ import { Platform } from "react-native";
 import { MONOSPACE } from "../kit/client/palette";
 import { hasMouse } from "../kit/client/web";
 import type { MonacoAsset } from "../shared/protocol";
+import { CODE_FONT_SIZE, CODE_LINE_HEIGHT } from "./diff-styles";
 import type { CodeEditor, EditorContainer, Monaco } from "./monaco/api";
 
 // This plugin typechecks without the DOM library.
 interface ElementNode {
   id: string;
   textContent: string;
-  classList: { add(name: string): void };
+  classList: { add(...names: string[]): void };
+  appendChild(child: ElementNode): void;
 }
 
 interface ScriptElement {
@@ -100,6 +102,8 @@ const EXTRA_CSS = `
 [data-reviewcards] { overflow: clip !important; }
 .monaco-editor .reference-zone-widget .ref-tree { font-family: var(--paseo-ui-font, inherit); font-size: 12px; }
 .monaco-editor .reference-zone-widget .ref-tree .reference { font-family: ${MONOSPACE}; }
+.review-code-lines { font-family: ${MONOSPACE}; font-size: ${CODE_FONT_SIZE}px; line-height: ${CODE_LINE_HEIGHT}px; white-space: pre; tab-size: 4; }
+.review-code-lines > div { min-height: ${CODE_LINE_HEIGHT}px; }
 `;
 
 /** Backs the `STICKY` data attribute; idempotent. */
@@ -196,6 +200,18 @@ export function asOverflowHost(node: object): EditorContainer {
 
 export function createDetachedNode(): EditorContainer {
   return asEditorContainer(document.createElement("div"));
+}
+
+/** A block of plain code lines, as Monaco's view zones take. */
+export function codeLinesNode(lines: readonly string[], className: string): EditorContainer {
+  const node = document.createElement("div");
+  node.classList.add("review-code-lines", className);
+  for (const line of lines) {
+    const row = document.createElement("div");
+    row.textContent = line;
+    node.appendChild(row);
+  }
+  return asEditorContainer(node);
 }
 
 /** Runs Monaco's AMD build from text, since the plugin's files are not served over HTTP. */

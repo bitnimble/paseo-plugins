@@ -43,8 +43,9 @@ all in one scroll by default; wider panels default to one at a time. Drag the si
 resize it, or hide and show it with the button at the toolbar's left; these choices are saved on the
 daemon.
 
-**Filter files** at the top of the side pane keeps the files whose path holds every word typed, and
-the guided review's sections holding any of them.
+The side pane highlights the file at the top of the diff as you scroll. **Filter files** at its top
+keeps the files whose path holds every word typed, and the guided review's sections holding any of
+them.
 
 **Mark section viewed**, beneath a section, ticks every file in it, and one at a time moves on to
 the next section. The circle beside a section's title in the side pane ticks them or clears them
@@ -52,7 +53,7 @@ without leaving your place.
 
 When the panel is too narrow to hold the side pane beside a readable diff, as on a phone or in
 Paseo's sidebar, the layout is always unified. The toolbar's button at the left opens the side pane
-over the diff, with the section you are reading highlighted; it closes when you jump to a section or
+over the diff, with the file you are reading highlighted, and in a guided review its section; it closes when you jump to a section or
 file, or press beside it.
 
 With **Syntax-aware diffs** on in the plugin's settings, and
@@ -65,7 +66,8 @@ In the web and desktop apps on a computer each file is a Monaco diff editor with
 unchanged lines. With syntax-aware diffs its changed lines are git's, as the sections are; without
 them Monaco diffs the file itself. Once you trust the project, Ctrl/Cmd+click a symbol to peek at its definition,
 scroll the peek, and Ctrl/Cmd+click inside it to follow the next definition in the same peek,
-and hover for its type, through a language server the daemon runs for the repository:
+and hover for its type; a peek into a file the review changes marks its added lines and shows its
+removed ones, as the diff does. All this goes through a language server the daemon runs for the repository:
 `typescript-language-server`, `pyright-langserver`, `gopls`, `rust-analyzer` or `clangd`, from the
 repository's `node_modules/.bin` or the daemon's `PATH`. Removed lines have no language server
 behind them. On phones and tablets, and while Monaco loads or when it cannot, the panel shows the diff with
@@ -75,7 +77,8 @@ row between hunks shows the lines hidden there, 20 at a time with its arrows or 
 you trust the project, long-press a word on any line but a removed one to peek at its definition in
 a frame opened under the line, as Monaco's peek is, with its type at the top; the frame scrolls
 through the lines around the definition, long-pressing a word in it follows that word's definition in
-the same frame, and the arrows in the frame's title step through a word's other definitions. While words can be long-pressed, the code's
+the same frame, and the arrows in the frame's title step through a word's other definitions. As in
+Monaco's peek, the review's added and removed lines show in the frame. While words can be long-pressed, the code's
 text can't be selected.
 Changed images show before and after, as GitHub does, and pressing either opens it full size to zoom
 and pan; a text file whose diff `.gitattributes` turns off (`-diff`) says so instead of passing for

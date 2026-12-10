@@ -5,6 +5,7 @@ import { createRef } from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { createStyles } from "../client/diff-styles";
 import { NativeBody } from "../client/native-diff";
+import type { LineChanges } from "../client/line-changes";
 import { LanguageFeatures } from "../client/peek";
 import { ScrollList, type ScrollListHandle } from "../client/windowed-rows";
 import type { FileComments } from "../kit/client/comments";
@@ -95,7 +96,7 @@ const [block] = fullBlocks(
   ),
 );
 
-function renderBody(projectId: string | null): void {
+function renderBody(projectId: string | null, changes: ReadonlyMap<string, LineChanges> = new Map()): void {
   const body = (
     <NativeBody
       block={block}
@@ -113,7 +114,7 @@ function renderBody(projectId: string | null): void {
   );
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
-      <LanguageFeatures.Provider value={projectId == null ? null : { projectId }}>
+      <LanguageFeatures.Provider value={projectId == null ? null : { projectId, changes }}>
         <ScrollList
           rows={[{ key: "body", pinned: false, estimate: 0, render: () => body }]}
           handle={createRef<ScrollListHandle>()}
@@ -144,6 +145,14 @@ test("long-pressing a word peeks at its definition under its line", async () => 
 
   fireEvent.press(screen.getByLabelText("Close"));
   expect(screen.queryByText("lib.ts")).toBeNull();
+});
+
+test("a peek into a changed file shows the review's removed lines", async () => {
+  renderBody("project", new Map([["src/lib.ts", { added: new Set([2]), removed: new Map([[3, ["  log(name);"]]]) }]]));
+  fireEvent(screen.getAllByText("greet")[1], "longPress");
+  await screen.findByText("export function greet(name: string): string {");
+
+  expect(screen.getByText("log(name);")).toBeTruthy();
 });
 
 test("long-pressing a word inside a peek peeks at its definition in place, from the disk", async () => {

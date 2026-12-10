@@ -3,7 +3,9 @@ import type { SyntaxPalette } from "../../kit/client/syntax-colors";
 import { hashText } from "../../kit/shared/hash";
 import { toHoverMarkdown, toLocations } from "../../shared/lsp";
 import type { LspMethod, MonacoAsset } from "../../shared/protocol";
-import { createDetachedNode, injectMonaco } from "../web";
+import { CODE_LINE_HEIGHT } from "../diff-styles";
+import { type LineChanges, changesInModel } from "../line-changes";
+import { codeLinesNode, createDetachedNode, injectMonaco } from "../web";
 import {
   type CodeEditor,
   type DiffEditor,
@@ -87,6 +89,8 @@ class ReviewMonaco {
   private themeKey = "";
   private originals = 0;
   private lastDefinitions: MonacoLocation[] = [];
+  private readonly changes = new Map<string, ReadonlyMap<string, LineChanges>>();
+  private readonly peekMarkers = new Set<() => void>();
 
   connect(bridge: ReviewBridge): void {
     this.bridge = bridge;
@@ -126,6 +130,15 @@ class ReviewMonaco {
       if (held == null) return;
       if (held.holders > 1) this.featureRoots.set(root, { ...held, holders: held.holders - 1 });
       else this.featureRoots.delete(root);
+    };
+  }
+
+  /** Peeks into files in `root` mark these changes until the returned function is called. */
+  showChanges(root: string, changes: ReadonlyMap<string, LineChanges>): () => void {
+    this.changes.set(root, changes);
+    for (const mark of this.peekMarkers) mark();
+    return () => {
+      if (this.changes.get(root) === changes) this.changes.delete(root);
     };
   }
 
@@ -226,13 +239,54 @@ class ReviewMonaco {
         if (editor.getParentEditor == null) return;
         // Else a peek inherits its parent's hidden, wheel-less scrollbar. Microtask: this fires from the base
         // constructor, before the embedded editor's own options exist.
-        queueMicrotask(() => editor.updateOptions(PEEK_SCROLLBAR));
+        queueMicrotask(() => {
+          editor.updateOptions(PEEK_SCROLLBAR);
+          this.markChanges(editor);
+        });
       }),
       // Standalone Monaco opens no other file from a peek's editor.
       monaco.editor.registerEditorOpener({
         openCodeEditor: (source, resource, selection) => this.repeek(source, resource, selection),
       }),
     );
+  }
+
+  private markChanges(editor: CodeEditor): void {
+    const added = editor.createDecorationsCollection();
+    let zones: string[] = [];
+    const mark = (): void => {
+      const changes = this.changesIn(editor.getModel());
+      added.set(
+        changes.added.map((line) => ({
+          range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 },
+          options: { isWholeLine: true, className: "line-insert", marginClassName: "gutter-insert" },
+        })),
+      );
+      editor.changeViewZones((accessor) => {
+        for (const id of zones) accessor.removeZone(id);
+        zones = changes.removed.map(({ afterLine, lines }) =>
+          accessor.addZone({
+            afterLineNumber: afterLine,
+            heightInPx: lines.length * CODE_LINE_HEIGHT,
+            domNode: codeLinesNode(lines, "line-delete"),
+            marginDomNode: codeLinesNode([], "gutter-delete"),
+          }),
+        );
+      });
+    };
+    editor.onDidChangeModel(mark);
+    this.peekMarkers.add(mark);
+    editor.onDidDispose(() => this.peekMarkers.delete(mark));
+    mark();
+  }
+
+  /** The review's changes to the file `model` holds, in its lines. */
+  private changesIn(model: MonacoModel | null): ReturnType<typeof changesInModel> {
+    const owner = model == null ? undefined : this.owners.get(model.uri.toString());
+    if (owner == null) return { added: [], removed: [] };
+    const path = owner.path.startsWith(`${owner.root}/`) ? owner.path.slice(owner.root.length + 1) : owner.path;
+    const changes = this.changes.get(owner.root)?.get(path);
+    return changes == null ? { added: [], removed: [] } : changesInModel(changes, owner.treeLines);
   }
 
   private async repeek(

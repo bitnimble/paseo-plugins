@@ -14,7 +14,7 @@ import type { GuideRecord } from "../shared/protocol";
 import type { ViewOptions } from "../shared/settings";
 import { treeOrder } from "../shared/tree";
 import type { FileViewing, FoldCommand, RestorePoint, ScrollTarget } from "./diff-list";
-import { FileList, Filtered } from "./panes";
+import { FileList, Filtered, useCurrentBlock } from "./panes";
 import { ReviewSplit } from "./review-split";
 import { SCROLL_PERSIST_MS, type ScrollAnchor, useDebouncedCallback, useRestoreGate } from "./scroll-anchor";
 import type { GuideState, LiveDiff } from "./use-review";
@@ -225,6 +225,7 @@ function Sections({
   const gate = useRestoreGate(listKey);
   const persist = useDebouncedCallback(onScroll, SCROLL_PERSIST_MS, listKey);
   const listBlocks = continuous ? allBlocks : blocks;
+  const top = useCurrentBlock(listKey, listBlocks);
   const sectionAt = (blockIndex: number): number => (continuous ? sectionOfBlock[blockIndex] : index);
   const anchored =
     scroll == null
@@ -388,6 +389,7 @@ function Sections({
                 ...blockCounts(block),
                 viewed: isViewed(block),
                 comments: commentCounts.get(block.file.path),
+                current: block === top.current,
                 onPress: () => go(sectionIndex, blockIndex),
               }))}
             />
@@ -406,6 +408,7 @@ function Sections({
       onRestored={gate.markRestored}
       onTopBlock={(blockIndex, within) => {
         setTopSection(sectionAt(blockIndex));
+        top.onTop(listBlocks[blockIndex]);
         if (gate.hasRestored()) persist({ section: sectionAt(blockIndex), path: listBlocks[blockIndex].file.path, within });
       }}
       {...(continuous

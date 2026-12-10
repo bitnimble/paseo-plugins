@@ -3,6 +3,7 @@ import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import { ChangeStats, FileLabel } from "../kit/client/controls";
+import { tint } from "../kit/client/palette";
 import type { DiffFile } from "../kit/shared/diff";
 import type { ViewOptions } from "../shared/settings";
 import { treeRows } from "../shared/tree";
@@ -14,6 +15,7 @@ const MIN_DIFF_WIDTH = 480;
 const TREE_INDENT = 12;
 const CHEVRON_SPACE = 22;
 const RESIZE_HANDLE = { reviewresize: "" } as const;
+const CURRENT_FILE_ALPHA = 0.18;
 
 /** Whether `width` holds the side pane beside a diff still wide enough to read. */
 export function fitsPane(width: number): boolean {
@@ -207,6 +209,18 @@ export function PaneHeading({ theme, children }: { theme: PluginTheme; children:
   );
 }
 
+/** The block at the top of the list keyed `listKey`, as its `onTopBlock` reports; the first until it does. */
+export function useCurrentBlock<Block>(
+  listKey: string,
+  blocks: readonly Block[],
+): { current: Block | undefined; onTop(block: Block): void } {
+  const [top, setTop] = useState<{ listKey: string; block: Block } | null>(null);
+  const current = top != null && top.listKey === listKey && blocks.includes(top.block) ? top.block : blocks[0];
+  const onTop = (block: Block): void =>
+    setTop((previous) => (previous?.listKey === listKey && previous.block === block ? previous : { listKey, block }));
+  return { current, onTop };
+}
+
 export interface FileEntry {
   readonly file: DiffFile;
   readonly additions: number;
@@ -214,6 +228,8 @@ export interface FileEntry {
   /** Leave unset where files have no viewed state. */
   readonly viewed?: boolean;
   readonly comments?: number;
+  /** At the top of the diff. */
+  readonly current?: boolean;
   onPress(): void;
 }
 
@@ -309,6 +325,7 @@ function FileRow({
   deletions,
   viewed,
   comments = 0,
+  current = false,
   indent,
   onPress,
 }: FileEntry & { theme: PluginTheme; name?: string; indent: number }) {
@@ -316,6 +333,7 @@ function FileRow({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Show ${file.path}`}
+      accessibilityState={{ selected: current }}
       onPress={onPress}
       style={({ pressed }) => ({
         flexDirection: "row",
@@ -324,7 +342,7 @@ function FileRow({
         minHeight: 32,
         paddingLeft: 12 + indent,
         paddingRight: 8,
-        backgroundColor: pressed ? theme.colors.surface1 : "transparent",
+        backgroundColor: pressed ? theme.colors.surface1 : current ? tint(theme.colors.accent, CURRENT_FILE_ALPHA) : "transparent",
       })}
     >
       {viewed == null ? null : (

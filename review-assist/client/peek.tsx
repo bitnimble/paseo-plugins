@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, createContext, useContext, useMemo, useRef, useState } from "react";
 import {
   type LayoutChangeEvent,
   type ScrollView as NativeScrollView,
@@ -11,17 +11,22 @@ import {
   View,
 } from "react-native";
 import { usePackedRpc } from "../kit/client/packed";
-import { CODE_SURFACE, MONOSPACE, tint } from "../kit/client/palette";
+import { CODE_SURFACE, MONOSPACE, diffAlpha, tint } from "../kit/client/palette";
 import { messageOf } from "../kit/shared/errors";
 import type { LspPosition } from "../shared/lsp";
 import { type PeekLocation, type PeekOutcome, peekRpc } from "../shared/protocol";
 import { CODE_FONT_SIZE, CODE_LINE_HEIGHT } from "./diff-styles";
+import type { LineChanges } from "./line-changes";
 import type { CodeSource } from "./monaco/review-monaco";
 import { type SyntaxPalette, coloredTokens } from "../kit/client/syntax-colors";
 import { codePieces, expandTabs, wordAt } from "./syntax";
 
 /** Set once the project is trusted, for language features against its language servers. */
-export const LanguageFeatures = createContext<{ readonly projectId: string } | null>(null);
+export const LanguageFeatures = createContext<{
+  readonly projectId: string;
+  /** The review's changes, by path, for peeks to mark. */
+  readonly changes: ReadonlyMap<string, LineChanges>;
+} | null>(null);
 
 export interface PeekTarget {
   /** 1-based. */
@@ -59,6 +64,7 @@ export function PeekView({
   onClose(): void;
 }) {
   const styles = useMemo(() => createPeekStyles(theme), [theme]);
+  const changes = useContext(LanguageFeatures)?.changes;
   const at = followed ?? { tree: source.tree, path, target };
   const outcome = usePeek(source.root, projectId, at);
   const [shown, setShown] = useState(0);
@@ -106,6 +112,7 @@ export function PeekView({
         <PeekLines
           key={`${location.path}:${location.range.start.line}:${location.range.start.character}`}
           location={location}
+          changes={changes?.get(location.path)}
           palette={palette}
           styles={styles}
           onFollow={(line, text, character) => {
@@ -162,11 +169,13 @@ function HeadAction({ icon, label, color, onPress }: { icon: string; label: stri
 
 function PeekLines({
   location,
+  changes,
   palette,
   styles,
   onFollow,
 }: {
   location: PeekLocation;
+  changes: LineChanges | undefined;
   palette: SyntaxPalette | null;
   styles: PeekStyles;
   /** `line` is 0-based. */
@@ -182,6 +191,13 @@ function PeekLines({
     placed.current = true;
     scroller.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false });
   };
+  const removed = (before: number): ReactNode =>
+    changes?.removed.get(before)?.map((text, i) => (
+      <View key={`removed:${before}:${i}`} style={styles.removedRow}>
+        <Text style={[styles.number, { width: gutter }]} />
+        <Text style={styles.code}>{expandTabs(text)}</Text>
+      </View>
+    ));
   return (
     <ScrollView ref={scroller} style={styles.body} contentContainerStyle={styles.lines} nestedScrollEnabled>
       {lines.map((text, i) => {
@@ -192,22 +208,29 @@ function PeekLines({
         const end = number === range.end.line ? range.end.character : text.length;
         const matched = number >= range.start.line && number <= range.end.line && end > start ? [{ start, end }] : [];
         return (
-          <View key={number} style={styles.row} onLayout={number === top ? placeAt : undefined}>
-            <Text style={[styles.number, { width: gutter }]}>{number + 1}</Text>
-            <Text style={styles.code}>
-              {codePieces(colored, matched, true).map((piece) => (
-                <Text
-                  key={piece.start}
-                  style={[piece.color == null ? undefined : { color: piece.color }, piece.marked && styles.match]}
-                  onLongPress={piece.word ? () => onFollow(number, text, piece.start) : undefined}
-                >
-                  {expandTabs(piece.text)}
-                </Text>
-              ))}
-            </Text>
-          </View>
+          <Fragment key={number}>
+            {removed(number + 1)}
+            <View
+              style={changes?.added.has(number + 1) === true ? styles.addedRow : styles.row}
+              onLayout={number === top ? placeAt : undefined}
+            >
+              <Text style={[styles.number, { width: gutter }]}>{number + 1}</Text>
+              <Text style={styles.code}>
+                {codePieces(colored, matched, true).map((piece) => (
+                  <Text
+                    key={piece.start}
+                    style={[piece.color == null ? undefined : { color: piece.color }, piece.marked && styles.match]}
+                    onLongPress={piece.word ? () => onFollow(number, text, piece.start) : undefined}
+                  >
+                    {expandTabs(piece.text)}
+                  </Text>
+                ))}
+              </Text>
+            </View>
+          </Fragment>
         );
       })}
+      {removed(first + lines.length + 1)}
     </ScrollView>
   );
 }
@@ -221,6 +244,7 @@ type PeekStyles = ReturnType<typeof createPeekStyles>;
 
 function createPeekStyles(theme: PluginTheme) {
   const { colors } = theme;
+  const alpha = diffAlpha(theme);
   const code = { fontFamily: MONOSPACE, fontSize: CODE_FONT_SIZE, lineHeight: CODE_LINE_HEIGHT } as const;
   return StyleSheet.create({
     frame: {
@@ -251,6 +275,8 @@ function createPeekStyles(theme: PluginTheme) {
     body: { maxHeight: VISIBLE_LINES * CODE_LINE_HEIGHT },
     lines: { paddingVertical: 2 },
     row: { flexDirection: "row" },
+    addedRow: { flexDirection: "row", backgroundColor: tint(colors.statusSuccess, alpha.addLine) },
+    removedRow: { flexDirection: "row", minHeight: CODE_LINE_HEIGHT, backgroundColor: tint(colors.statusDanger, alpha.delLine) },
     number: { ...code, color: colors.foregroundMuted, textAlign: "right", paddingRight: 7 },
     code: { ...code, flex: 1, flexShrink: 1, paddingHorizontal: 8, color: colors.foreground },
     match: { backgroundColor: tint(colors.accent, MATCH_ALPHA) },

@@ -20,6 +20,7 @@ import { type FileBlock, blockLines } from "../kit/shared/blocks";
 import { detailsOf } from "../kit/shared/errors";
 import { type BlockSides, CONTEXT_LINES, type Side, blockSides } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
+import { CODE_FONT_SIZE, CODE_LINE_HEIGHT } from "./diff-styles";
 import type {
   CodeEditor,
   Decoration,
@@ -38,7 +39,6 @@ import { useSyntaxDiff } from "./use-code";
 import { asEditorContainer, asOverflowHost, keepMovedCodeCompare, scrollSidewaysOnWheel, signFirstDeletedRows } from "./web";
 import { ContentTop, PinnedHeight, useViewport } from "./windowed-rows";
 
-const LINE_HEIGHT = 18;
 const SCROLLBAR_SIZE = 10;
 const SPLIT_MIN_WIDTH = 560;
 const CARD_HEIGHT_ESTIMATE = 96;
@@ -263,7 +263,7 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
 
   const ready = editors != null && settled === editors;
   const visible = ready && !nativeFirst;
-  const shown = Math.max(LINE_HEIGHT, viewport.height - pinned);
+  const shown = Math.max(CODE_LINE_HEIGHT, viewport.height - pinned);
   const frameHeight = visible ? Math.min(height, shown) : nativeFirst ? 0 : Math.min(estimateHeight(block), shown);
   useEffect(() => {
     const editor = editors?.modified ?? editors?.original;
@@ -449,7 +449,7 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
 }
 
 export function estimateHeight(block: FileBlock): number {
-  return Math.min(blockLines(block), 40) * LINE_HEIGHT;
+  return Math.min(blockLines(block), 40) * CODE_LINE_HEIGHT;
 }
 
 /** Monaco shows a blank line after a final newline; kept where it is the change. */
@@ -550,8 +550,8 @@ function editorOptions(view: ViewOptions, syntaxAware: boolean): Readonly<Record
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     fontFamily: MONOSPACE,
-    fontSize: 12,
-    lineHeight: LINE_HEIGHT,
+    fontSize: CODE_FONT_SIZE,
+    lineHeight: CODE_LINE_HEIGHT,
     lineNumbersMinChars: 3,
     folding: false,
     glyphMargin: true,
