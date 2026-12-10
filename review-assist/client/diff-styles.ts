@@ -33,7 +33,7 @@ export function createStyles(theme: PluginTheme) {
       paddingRight: 8,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
-      backgroundColor: colors.surface0,
+      backgroundColor: colors.surface2,
     },
     fileHeaderPressed: { backgroundColor: colors.surface1 },
     commentCount: { flexDirection: "row", alignItems: "center", gap: 4 },
