@@ -67,7 +67,7 @@ test("huge hunks are elided in the middle but keep their real line numbers", () 
 test("the size guide turns the diff's changed lines into an expected section count", () => {
   const guideFor = (changedLines: number) => segmentPrompt("", null, { sectionLines: 500, changedLines });
 
-  assert.match(guideFor(4000), /These changes total about 4000, so about 8 sections, not many more\./);
+  assert.match(guideFor(4000), /These changes total about 4000, so about 8 sections or fewer\./);
   assert.match(guideFor(4001), /so about 9 sections/);
   assert.match(guideFor(120), /so one section/);
 });
@@ -159,7 +159,7 @@ test("a diff over budget runs one agent per part, then merges and orders their s
 
   assert.equal(prompts.length, 3);
   assert.match(prompts[0], /part 1 of 2/);
-  assert.match(prompts[0], /Aim for roughly 250 changed lines \(\+ and - together\) per section\. These changes total about 4, so one section, not many more\./);
+  assert.match(prompts[0], /Aim for roughly 250 changed lines \(\+ and - together\) per section\. These changes total about 4, so one section\./);
   assert.match(prompts[1], /part 2 of 2/);
   assert.match(prompts[1], /These changes total about 2, so one section/);
   assert.match(prompts[2], /^s0: h0 \(\+1\/-1\)\n {2}\n {2}files: a\.ts$/m);

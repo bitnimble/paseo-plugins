@@ -206,7 +206,7 @@ How to split:
 - ${sizeGuide(size)}
 - ${MECHANICAL_RULE}
 - Order sections so each builds on the ones before it: definitions before their uses, tests after the code they test.
-- A hunk may be split between sections at any line.
+- A hunk may be split between sections at any line, where its parts hold different ideas.
 
 How to answer:
 - Refer to lines by hunk id and the line numbers in the left column. "from" and "to" are inclusive and may include context lines.
@@ -231,8 +231,8 @@ export interface SectionSize {
 
 function sizeGuide({ sectionLines, changedLines }: SectionSize): string {
   const sections = Math.max(1, Math.ceil(changedLines / sectionLines));
-  const expected = sections === 1 ? "one section" : `about ${sections} sections`;
-  return `Aim for roughly ${sectionLines} changed lines (+ and - together) per section. These changes total about ${changedLines}, so ${expected}, not many more. This is a guide, not a hard limit: a section somewhat over or under is fine. Merge small or related changes into one section instead of leaving many small ones, and split a large section only where it holds clearly separate ideas.`;
+  const expected = sections === 1 ? "one section" : `about ${sections} sections or fewer`;
+  return `Aim for roughly ${sectionLines} changed lines (+ and - together) per section. These changes total about ${changedLines}, so ${expected}. The size is a soft guide to how much to merge, never a reason to split: merge small or related changes into one section instead of leaving many small ones, and keep one file, or one change that does a single thing, whole in one section even at several times the size. Split only between clearly separate ideas, and title each section by its idea, never by position like "first half" or "part 2".`;
 }
 
 const MECHANICAL_RULE =
