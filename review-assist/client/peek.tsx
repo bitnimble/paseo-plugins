@@ -1,8 +1,15 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { createContext, useMemo, useRef, useState } from "react";
+import {
+  type LayoutChangeEvent,
+  type ScrollView as NativeScrollView,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { usePackedRpc } from "../kit/client/packed";
 import { CODE_SURFACE, MONOSPACE, tint } from "../kit/client/palette";
 import { messageOf } from "../kit/shared/errors";
@@ -11,13 +18,13 @@ import { type PeekLocation, type PeekOutcome, peekRpc } from "../shared/protocol
 import { CODE_FONT_SIZE, CODE_LINE_HEIGHT } from "./diff-styles";
 import type { CodeSource } from "./monaco/review-monaco";
 import { type SyntaxPalette, coloredTokens } from "../kit/client/syntax-colors";
-import { codePieces, expandTabs } from "./syntax";
+import { codePieces, expandTabs, wordAt } from "./syntax";
 
 /** Set once the project is trusted, for language features against its language servers. */
 export const LanguageFeatures = createContext<{ readonly projectId: string } | null>(null);
 
 export interface PeekTarget {
-  /** 1-based, in the new file. */
+  /** 1-based. */
   readonly line: number;
   readonly character: number;
   readonly word: string;
@@ -26,6 +33,8 @@ export interface PeekTarget {
 const FRAME_WIDTH = Math.round(CODE_LINE_HEIGHT / 9);
 const HEAD_HEIGHT = Math.ceil(CODE_LINE_HEIGHT * 1.2);
 const MATCH_ALPHA = 0.3;
+const VISIBLE_LINES = 14;
+const LINES_ABOVE_DEFINITION = 2;
 
 export function PeekView({
   source,
@@ -34,6 +43,8 @@ export function PeekView({
   target,
   theme,
   palette,
+  followed,
+  onFollow,
   onClose,
 }: {
   source: CodeSource;
@@ -42,15 +53,19 @@ export function PeekView({
   target: PeekTarget;
   theme: PluginTheme;
   palette: SyntaxPalette | null;
+  /** A definition followed from inside the peek, shown in place of `target`'s. */
+  followed: PeekAt | null;
+  onFollow(at: PeekAt): void;
   onClose(): void;
 }) {
   const styles = useMemo(() => createPeekStyles(theme), [theme]);
-  const outcome = usePeek(source, projectId, path, { line: target.line - 1, character: target.character });
+  const at = followed ?? { tree: source.tree, path, target };
+  const outcome = usePeek(source.root, projectId, at);
   const [shown, setShown] = useState(0);
   const locations = outcome?.status === "ok" ? outcome.locations : [];
   const location: PeekLocation | undefined = locations[Math.min(shown, locations.length - 1)];
   const hover = outcome?.status === "ok" ? outcome.hover : null;
-  const { name, directory } = location == null ? { name: target.word, directory: "" } : splitPath(location.path);
+  const { name, directory } = location == null ? { name: at.target.word, directory: "" } : splitPath(location.path);
   const meta = locations.length > 1 ? `${shown + 1} of ${locations.length} definitions` : "";
   const iconColor = theme.colors.foregroundMuted;
 
@@ -86,19 +101,42 @@ export function PeekView({
         </View>
       )}
       {location == null ? (
-        <Text style={styles.message}>{peekMessage(outcome, target.word)}</Text>
+        <Text style={styles.message}>{peekMessage(outcome, at.target.word)}</Text>
       ) : (
-        <PeekLines location={location} palette={palette} styles={styles} />
+        <PeekLines
+          key={`${location.path}:${location.range.start.line}:${location.range.start.character}`}
+          location={location}
+          palette={palette}
+          styles={styles}
+          onFollow={(line, text, character) => {
+            const word = wordAt(text, character);
+            if (word == null) return;
+            setShown(0);
+            onFollow({
+              // As the excerpt was read: other files from disk, which holds ones the tree lacks, as node_modules.
+              tree: location.path === at.path ? at.tree : null,
+              path: location.path,
+              target: { line: line + 1, character: word.start, word: word.text },
+            });
+          }}
+        />
       )}
     </View>
   );
 }
 
-function usePeek(source: CodeSource, projectId: string, path: string, position: LspPosition): PeekOutcome | null {
+export interface PeekAt {
+  readonly tree: string | null;
+  readonly path: string;
+  readonly target: PeekTarget;
+}
+
+function usePeek(root: string, projectId: string, { tree, path, target }: PeekAt): PeekOutcome | null {
   const read = usePackedRpc(peekRpc);
+  const position: LspPosition = { line: target.line - 1, character: target.character };
   const query = useQuery({
-    queryKey: ["review-peek", source.root, source.tree, path, position.line, position.character],
-    queryFn: () => read({ projectId, root: source.root, tree: source.tree, path, position }),
+    queryKey: ["review-peek", root, tree, path, position.line, position.character],
+    queryFn: () => read({ projectId, root, tree, path, position }),
     // Windowing remounts the row as it scrolls back in: keep an answer rather than reloading, but ask again after
     // a failure or an empty one, as from a language server still starting.
     staleTime: ({ state }) => (state.data?.status === "ok" && state.data.locations.length > 0 ? Infinity : 0),
@@ -126,15 +164,26 @@ function PeekLines({
   location,
   palette,
   styles,
+  onFollow,
 }: {
   location: PeekLocation;
   palette: SyntaxPalette | null;
   styles: PeekStyles;
+  /** `line` is 0-based. */
+  onFollow(line: number, text: string, at: number): void;
 }) {
   const { first, lines, tokens, range } = location;
   const gutter = String(first + lines.length).length * Math.ceil(CODE_FONT_SIZE * 0.62) + 12;
+  const scroller = useRef<NativeScrollView>(null);
+  const placed = useRef(false);
+  const top = Math.max(first, range.start.line - LINES_ABOVE_DEFINITION);
+  const placeAt = (event: LayoutChangeEvent): void => {
+    if (placed.current) return;
+    placed.current = true;
+    scroller.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false });
+  };
   return (
-    <View style={styles.body}>
+    <ScrollView ref={scroller} style={styles.body} contentContainerStyle={styles.lines} nestedScrollEnabled>
       {lines.map((text, i) => {
         const number = first + i;
         const encoded = tokens?.[i];
@@ -143,13 +192,14 @@ function PeekLines({
         const end = number === range.end.line ? range.end.character : text.length;
         const matched = number >= range.start.line && number <= range.end.line && end > start ? [{ start, end }] : [];
         return (
-          <View key={number} style={styles.row}>
+          <View key={number} style={styles.row} onLayout={number === top ? placeAt : undefined}>
             <Text style={[styles.number, { width: gutter }]}>{number + 1}</Text>
             <Text style={styles.code}>
-              {codePieces(colored, matched, false).map((piece) => (
+              {codePieces(colored, matched, true).map((piece) => (
                 <Text
                   key={piece.start}
                   style={[piece.color == null ? undefined : { color: piece.color }, piece.marked && styles.match]}
+                  onLongPress={piece.word ? () => onFollow(number, text, piece.start) : undefined}
                 >
                   {expandTabs(piece.text)}
                 </Text>
@@ -158,7 +208,7 @@ function PeekLines({
           </View>
         );
       })}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -198,7 +248,8 @@ function createPeekStyles(theme: PluginTheme) {
       borderBottomColor: colors.border,
     },
     message: { ...code, paddingHorizontal: 20, paddingVertical: 6, color: colors.foregroundMuted },
-    body: { paddingVertical: 2 },
+    body: { maxHeight: VISIBLE_LINES * CODE_LINE_HEIGHT },
+    lines: { paddingVertical: 2 },
     row: { flexDirection: "row" },
     number: { ...code, color: colors.foregroundMuted, textAlign: "right", paddingRight: 7 },
     code: { ...code, flex: 1, flexShrink: 1, paddingHorizontal: 8, color: colors.foreground },

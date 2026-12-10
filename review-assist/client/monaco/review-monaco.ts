@@ -4,22 +4,24 @@ import { hashText } from "../../kit/shared/hash";
 import { toHoverMarkdown, toLocations } from "../../shared/lsp";
 import type { LspMethod, MonacoAsset } from "../../shared/protocol";
 import { createDetachedNode, injectMonaco } from "../web";
-import type {
-  DiffEditor,
-  DiffProvider,
-  DocumentDiff,
-  EditorContainer,
-  IDisposable,
-  LineRange,
-  LineRangeMapping,
-  Monaco,
-  MonacoHover,
-  MonacoLocation,
-  MonacoModel,
-  MonacoPosition,
-  MonacoRange,
-  MonacoUri,
-  RangeMapping,
+import {
+  type CodeEditor,
+  type DiffEditor,
+  type DiffProvider,
+  type DocumentDiff,
+  type EditorContainer,
+  type IDisposable,
+  type LineRange,
+  type LineRangeMapping,
+  type Monaco,
+  type MonacoHover,
+  type MonacoLocation,
+  type MonacoModel,
+  type MonacoPosition,
+  type MonacoRange,
+  type MonacoUri,
+  type RangeMapping,
+  REFERENCES_CONTROLLER,
 } from "./api";
 import { toLspPosition, toMonacoRange } from "./convert";
 import type { SyntaxRegion } from "./syntax-regions";
@@ -63,6 +65,8 @@ const MAX_REFERENCE_MODELS = 40;
 const MAX_EAGER_TOKENIZED_LINES = 1000;
 const ORIGINAL_SCHEME = "review-original";
 const WARM_UP_TIMEOUT_MS = 10_000;
+const PEEK_SCROLLBAR = { scrollbar: { vertical: "auto", handleMouseWheel: true } } as const;
+const DEFINITIONS_TITLE = "Definitions";
 
 class ReviewMonaco {
   private loading: Promise<Monaco> | null = null;
@@ -82,6 +86,7 @@ class ReviewMonaco {
   private readonly featureRoots = new Map<string, { projectId: string; holders: number }>();
   private themeKey = "";
   private originals = 0;
+  private lastDefinitions: MonacoLocation[] = [];
 
   connect(bridge: ReviewBridge): void {
     this.bridge = bridge;
@@ -217,7 +222,46 @@ class ReviewMonaco {
       monaco.languages.registerHoverProvider("*", {
         provideHover: (model, position) => this.hover(model, position),
       }),
+      monaco.editor.onDidCreateEditor((editor) => {
+        if (editor.getParentEditor == null) return;
+        // Else a peek inherits its parent's hidden, wheel-less scrollbar. Microtask: this fires from the base
+        // constructor, before the embedded editor's own options exist.
+        queueMicrotask(() => editor.updateOptions(PEEK_SCROLLBAR));
+      }),
+      // Standalone Monaco opens no other file from a peek's editor.
+      monaco.editor.registerEditorOpener({
+        openCodeEditor: (source, resource, selection) => this.repeek(source, resource, selection),
+      }),
     );
+  }
+
+  private async repeek(
+    source: CodeEditor,
+    resource: MonacoUri,
+    selection: MonacoRange | MonacoPosition | undefined,
+  ): Promise<boolean> {
+    if (source.getModel()?.uri.toString() === resource.toString()) return false;
+    const controller = source.getParentEditor?.().getContribution(REFERENCES_CONTROLLER);
+    const widget = controller?._widget;
+    const current = controller?._model;
+    if (controller == null || widget == null || current == null || selection == null || !("startLineNumber" in selection)) {
+      return false;
+    }
+    const followed = this.lastDefinitions.some(
+      ({ uri, range }) =>
+        uri.toString() === resource.toString() &&
+        range.startLineNumber === selection.startLineNumber &&
+        range.startColumn === selection.startColumn,
+    );
+    const links = followed ? [...this.lastDefinitions] : [{ uri: resource, range: selection }];
+    const model = new current.constructor(links, DEFINITIONS_TITLE);
+    controller._model = model;
+    await widget.setModel(model);
+    current.dispose();
+    if (controller._widget !== widget || controller._model !== model) return true;
+    widget.setMetaTitle(`${model.title} (${model.references.length})`);
+    await widget.setSelection(model.references[0]);
+    return true;
   }
 
   /** Monaco's API takes no diff, so a throwaway diff hands over the provider class to wrap and the classes a diff is built from. */
@@ -262,7 +306,8 @@ class ReviewMonaco {
     const at = this.treePosition(model, position);
     if (at == null) return null;
     const result = await this.call(at.owner, "textDocument/definition", { position: toLspPosition(at.position) });
-    return await this.locations(monaco, model, at.owner, result);
+    this.lastDefinitions = await this.locations(monaco, model, at.owner, result);
+    return this.lastDefinitions;
   }
 
   private async references(monaco: Monaco, model: MonacoModel, position: MonacoPosition): Promise<MonacoLocation[] | null> {
@@ -315,7 +360,7 @@ class ReviewMonaco {
     result: unknown,
     limit = Infinity,
   ): Promise<MonacoLocation[]> {
-    this.releaseTargets();
+    this.releaseTargets(monaco);
     const ownPath = `${owner.root}/${owner.path}`;
     const targets = new Map<string, Promise<MonacoUri | null>>();
     const resolved = await Promise.all(
@@ -356,9 +401,15 @@ class ReviewMonaco {
   }
 
   /** Reloaded on the next peek rather than kept, so they never drift from the disk. */
-  private releaseTargets(): void {
+  private releaseTargets(monaco: Monaco): void {
+    const peeked = new Set(
+      monaco.editor
+        .getEditors()
+        .flatMap((editor) => editor.getContribution(REFERENCES_CONTROLLER)?._model?.references ?? [])
+        .map((reference) => reference.uri.toString()),
+    );
     for (const [key, model] of this.targets) {
-      if (model.isAttachedToEditor()) continue;
+      if (model.isAttachedToEditor() || peeked.has(key)) continue;
       this.targets.delete(key);
       this.owners.delete(key);
       model.dispose();

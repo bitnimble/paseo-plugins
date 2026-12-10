@@ -35,7 +35,7 @@ import { syntaxLineChanges } from "../shared/syntax-lines";
 import { CODE_FONT_SIZE, CODE_LINE_HEIGHT, type DiffStyles } from "./diff-styles";
 import type { CodeSource } from "./monaco/review-monaco";
 import type { SyntaxPalette } from "../kit/client/syntax-colors";
-import { LanguageFeatures, type PeekTarget, PeekView } from "./peek";
+import { LanguageFeatures, type PeekAt, type PeekTarget, PeekView } from "./peek";
 import { type CodePiece, type FileSyntax, codePieces, expandTabs, lineTokens, wordAt } from "./syntax";
 import { useSyntax, useSyntaxDiff } from "./use-code";
 import { type WindowedRow, WindowedRows } from "./windowed-rows";
@@ -127,7 +127,9 @@ export function NativeBody({
   );
   const features = useContext(LanguageFeatures);
   const newPath = block.file.newPath;
-  const [opened, setOpened] = useState<(PeekTarget & { tree: string; path: string | null }) | null>(null);
+  const [opened, setOpened] = useState<(PeekTarget & { tree: string; path: string | null; followed: PeekAt | null }) | null>(
+    null,
+  );
   // A peek's line and column only mean anything in the file it was opened on.
   const peekTarget = opened?.tree === source.tree && opened.path === newPath ? opened : null;
   const peek: Peeking | null =
@@ -137,7 +139,7 @@ export function NativeBody({
           open: (line, piece) => {
             const word = wordAt(line.text, piece.start);
             if (line.newNumber == null || word == null) return;
-            setOpened({ line: line.newNumber, character: word.start, word: word.text, tree: source.tree, path: newPath });
+            setOpened({ line: line.newNumber, character: word.start, word: word.text, tree: source.tree, path: newPath, followed: null });
           },
           below: (lines) =>
             peekTarget == null || !lines.some((line) => line?.newNumber === peekTarget.line) ? null : (
@@ -149,6 +151,8 @@ export function NativeBody({
                   target={peekTarget}
                   theme={theme}
                   palette={palette}
+                  followed={peekTarget.followed}
+                  onFollow={(followed) => setOpened({ ...peekTarget, followed })}
                   onClose={() => setOpened(null)}
                 />
               </Animated.View>

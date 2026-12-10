@@ -146,6 +146,53 @@ test("long-pressing a word peeks at its definition under its line", async () => 
   expect(screen.queryByText("lib.ts")).toBeNull();
 });
 
+test("long-pressing a word inside a peek peeks at its definition in place, from the disk", async () => {
+  renderBody("project");
+  fireEvent(screen.getAllByText("greet")[1], "longPress");
+  await screen.findByText("export function greet(name: string): string {");
+  mockPeek.mockClear();
+
+  fireEvent(screen.getAllByText("name")[1], "longPress");
+
+  expect(mockPeek).toHaveBeenCalledWith({
+    projectId: "project",
+    root: "/repo",
+    tree: null,
+    path: "src/lib.ts",
+    position: { line: 1, character: 15 },
+  });
+});
+
+test("following a word within the peeked file reads it at the diff's tree", async () => {
+  mockPeek.mockResolvedValueOnce({
+    status: "ok",
+    hover: null,
+    locations: [
+      {
+        path: "src/use.ts",
+        range: { start: { line: 1, character: 13 }, end: { line: 1, character: 20 } },
+        first: 0,
+        lines: ['import { greet } from "./lib";', 'export const message = greet("review");'],
+        tokens: null,
+      },
+    ],
+  });
+  renderBody("project");
+  fireEvent(screen.getAllByText("message")[0], "longPress");
+  await screen.findByText("use.ts");
+  mockPeek.mockClear();
+
+  fireEvent(screen.getAllByText("greet")[2], "longPress");
+
+  expect(mockPeek).toHaveBeenCalledWith({
+    projectId: "project",
+    root: "/repo",
+    tree: "tree",
+    path: "src/use.ts",
+    position: { line: 0, character: 9 },
+  });
+});
+
 test("without a trusted project, words are not pressable", () => {
   renderBody(null);
   expect(screen.getByText('export const message = greet("review");').props.onLongPress).toBeUndefined();

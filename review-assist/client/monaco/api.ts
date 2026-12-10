@@ -94,6 +94,7 @@ export interface DecorationsCollection {
 
 export interface CodeEditor {
   setModel(model: MonacoModel | null): void;
+  getModel(): MonacoModel | null;
   getContentHeight(): number;
   getScrollTop(): number;
   setScrollTop(scrollTop: number): void;
@@ -113,6 +114,31 @@ export interface CodeEditor {
   updateOptions(options: Readonly<Record<string, unknown>>): void;
   getRawOptions(): Readonly<Record<string, unknown>>;
   onDidChangeConfiguration(listener: () => void): IDisposable;
+  /** Internal to Monaco: absent from its typings. */
+  getContribution(id: typeof REFERENCES_CONTROLLER): ReferencesController | null;
+  /** Internal to Monaco: only an editor embedded in another's peek has it. */
+  getParentEditor?(): CodeEditor;
+  dispose(): void;
+}
+
+export const REFERENCES_CONTROLLER = "editor.contrib.referencesController";
+
+/** Internal to Monaco: the peek a definition opens. */
+export interface ReferencesController {
+  readonly _widget: ReferencesWidget | undefined;
+  _model: ReferencesModel | undefined;
+}
+
+export interface ReferencesWidget {
+  setModel(model: ReferencesModel): Promise<void>;
+  setSelection(reference: MonacoLocation): Promise<void>;
+  setMetaTitle(title: string): void;
+}
+
+export interface ReferencesModel {
+  readonly title: string;
+  readonly references: readonly MonacoLocation[];
+  readonly constructor: new (links: MonacoLocation[], title: string) => ReferencesModel;
   dispose(): void;
 }
 
@@ -177,6 +203,11 @@ export interface Monaco {
     createDiffEditor(container: EditorContainer, options: Readonly<Record<string, unknown>>): DiffEditor;
     createModel(value: string, language: string | undefined, uri: MonacoUri): MonacoModel;
     getModel(uri: MonacoUri): MonacoModel | null;
+    getEditors(): CodeEditor[];
+    onDidCreateEditor(listener: (editor: CodeEditor) => void): IDisposable;
+    registerEditorOpener(opener: {
+      openCodeEditor(source: CodeEditor, resource: MonacoUri, selection: MonacoRange | MonacoPosition | undefined): Promise<boolean>;
+    }): IDisposable;
     defineTheme(name: string, theme: MonacoThemeData): void;
     setTheme(name: string): void;
   };

@@ -64,6 +64,7 @@ for after installing it.
 In the web and desktop apps on a computer each file is a Monaco diff editor with collapsible
 unchanged lines. With syntax-aware diffs its changed lines are git's, as the sections are; without
 them Monaco diffs the file itself. Once you trust the project, Ctrl/Cmd+click a symbol to peek at its definition,
+scroll the peek, and Ctrl/Cmd+click inside it to follow the next definition in the same peek,
 and hover for its type, through a language server the daemon runs for the repository:
 `typescript-language-server`, `pyright-langserver`, `gopls`, `rust-analyzer` or `clangd`, from the
 repository's `node_modules/.bin` or the daemon's `PATH`. Removed lines have no language server
@@ -72,8 +73,9 @@ Paseo's own syntax highlighting instead, marking the words that changed within a
 difftastic once the file's text has loaded with syntax-aware diffs on; the
 row between hunks shows the lines hidden there, 20 at a time with its arrows or all at a tap. Once
 you trust the project, long-press a word on any line but a removed one to peek at its definition in
-a frame opened under the line, as Monaco's peek is, with its type at the top; the arrows in the
-frame's title step through a word's other definitions. While words can be long-pressed, the code's
+a frame opened under the line, as Monaco's peek is, with its type at the top; the frame scrolls
+through the lines around the definition, long-pressing a word in it follows that word's definition in
+the same frame, and the arrows in the frame's title step through a word's other definitions. While words can be long-pressed, the code's
 text can't be selected.
 Changed images show before and after, as GitHub does, and pressing either opens it full size to zoom
 and pan; a text file whose diff `.gitattributes` turns off (`-diff`) says so instead of passing for

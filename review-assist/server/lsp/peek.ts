@@ -7,8 +7,8 @@ import type { TreeFiles } from "../trees";
 import { type LanguageServers, filePathOf } from "./pool";
 
 const MAX_LOCATIONS = 8;
-const LINES_ABOVE = 2;
-const PEEK_LINES = 14;
+const LINES_ABOVE = 40;
+const LINES_BELOW = 120;
 const MAX_LINE_CHARS = 1_000;
 
 interface PeekFile {
@@ -19,7 +19,7 @@ interface PeekFile {
 export async function peek(
   servers: LanguageServers,
   trees: TreeFiles,
-  at: { root: string; tree: string; path: string; position: LspPosition },
+  at: { root: string; tree: string | null; path: string; position: LspPosition },
 ): Promise<PeekOutcome> {
   const { root, tree, path, position } = at;
   const ask = (method: string) => servers.request({ root, tree, path, method, params: { position } });
@@ -30,7 +30,7 @@ export async function peek(
     let file = files.get(absolute);
     if (file == null) {
       file = readPeekFile(
-        absolute === join(root, path)
+        tree != null && absolute === join(root, path)
           ? // The server answered from the text synced at this tree, which may not match the disk.
             trees.read(root, tree, path)
           : servers.readFile(root, absolute),
@@ -62,8 +62,8 @@ async function excerpt(
   const file = await fileAt(absolute);
   if (file == null) return null;
   const { lines, tokens } = file;
-  const first = Math.max(0, Math.min(range.start.line - LINES_ABOVE, lines.length - PEEK_LINES));
-  const end = Math.min(lines.length, first + PEEK_LINES);
+  const first = Math.max(0, range.start.line - LINES_ABOVE);
+  const end = Math.min(lines.length, range.start.line + LINES_BELOW);
   const inside = relative(root, absolute);
   const outside = inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside);
   return {

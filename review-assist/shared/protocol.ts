@@ -204,13 +204,13 @@ const peekOutcomeSchema = z.discriminatedUnion("status", [
 ]);
 export type PeekOutcome = z.infer<typeof peekOutcomeSchema>;
 
-/** Definition and hover at `position` in `path` as `tree` holds it, with the lines around each definition. */
+/** Definition and hover at `position` in `path` as `tree` holds it, or the disk when null, with the lines around each definition. */
 export const peekRpc = definePackedRpc({
   name: "review.peek",
   input: z.object({
     projectId: z.string(),
     root: z.string(),
-    tree: z.string(),
+    tree: z.string().nullable(),
     path: z.string(),
     position: lspPositionSchema,
   }),
