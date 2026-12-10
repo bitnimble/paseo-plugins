@@ -209,6 +209,12 @@ export function asOverflowHost(node: object): EditorContainer {
   return asEditorContainer(node);
 }
 
+/** Themes what Monaco mounts beside its editor in here, like a context menu under `fixedOverflowWidgets`. */
+export function asEditorHost(node: object): EditorContainer {
+  (node as unknown as ElementNode).classList.add("monaco-component");
+  return asEditorContainer(node);
+}
+
 export function createDetachedNode(): EditorContainer {
   return asEditorContainer(document.createElement("div"));
 }

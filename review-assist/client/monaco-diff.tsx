@@ -38,7 +38,7 @@ import { type CodeSource, reviewMonaco } from "./monaco/review-monaco";
 import { syntaxRegions } from "./monaco/syntax-regions";
 import { THEME_NAME } from "./monaco/theme";
 import { useSyntaxDiff } from "./use-code";
-import { asEditorContainer, asOverflowHost, keepMovedCodeCompare, scrollSidewaysOnWheel, signFirstDeletedRows } from "./web";
+import { asEditorHost, asOverflowHost, keepMovedCodeCompare, scrollSidewaysOnWheel, signFirstDeletedRows } from "./web";
 import { ContentTop, PinnedHeight, useViewport } from "./windowed-rows";
 
 const SCROLLBAR_SIZE = 10;
@@ -130,7 +130,7 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
         try {
           const { view, theme, palette } = latest.current.props;
           reviewMonaco.applyTheme(monaco, theme, palette);
-          const node = asEditorContainer(container);
+          const node = asEditorHost(container);
           const options = { ...editorOptions(view, false), overflowWidgetsDomNode: asOverflowHost(overflowHost) };
           if (single == null) {
             const diff = reviewMonaco.createDiffEditor(monaco, node, options);
