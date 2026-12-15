@@ -138,7 +138,8 @@ pane while its lines scroll past. Each file stops after 400 changed lines, or at
 button beneath that shows 2,000 more at a time. A guided review's section shown one at a time is cut
 as a whole instead: up to 2,000 changed lines it shows every file in full, however long one is; past
 that its largest files above 500 changed lines stop at 500, largest first, until the rest fits.
-Collapsed files don't count. Each section keeps its own place, so paging back to one returns to
+Files collapsed when the section opens don't count, and the cuts hold as files are folded and
+unfolded after that. Each section keeps its own place, so paging back to one returns to
 where you left it.
 
 Language servers can run a project's code, so as in VS Code they stay off until you trust the

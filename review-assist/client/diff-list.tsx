@@ -237,14 +237,13 @@ export function DiffList(props: DiffListProps) {
 
   const isCollapsed = (item: FileBlock, index: number): boolean =>
     folding.overrides.get(foldKeyOf(item, index)) ?? folding.base ?? (viewed?.isViewed(item) === true || item.file.generated);
-  const changeCounts = useMemo(
-    () => (cappedBySection ? blocks.map((item) => shownChangeCount(item, view.hideWhitespace)) : null),
-    [cappedBySection, blocks, view.hideWhitespace],
-  );
-  const sectionLimits =
-    changeCounts == null
-      ? null
-      : sectionChangeLimits(changeCounts.map((count, index) => (isCollapsed(blocks[index], index) ? 0 : count)));
+  // Set once per list, when its viewed files are known: recapping as files fold would cut the one being read.
+  const sectionCaps = useRef<{ blocks: readonly FileBlock[]; limits: number[] } | null>(null);
+  if (cappedBySection && restoreReady !== false && sectionCaps.current?.blocks !== blocks) {
+    const counts = blocks.map((item, index) => (isCollapsed(item, index) ? 0 : shownChangeCount(item, view.hideWhitespace)));
+    sectionCaps.current = { blocks, limits: sectionChangeLimits(counts) };
+  }
+  const sectionLimits = cappedBySection && sectionCaps.current?.blocks === blocks ? sectionCaps.current.limits : null;
   const rows: WindowedRow[] = [
     ...(header == null ? [] : [fixedRow("header", header)]),
     ...blocks.flatMap((item, index): WindowedRow[] => {

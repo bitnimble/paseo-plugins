@@ -1,7 +1,7 @@
 import { expect, jest, test } from "@jest/globals";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ComponentProps } from "react";
 import type { View as HostView } from "react-native";
 import { GuidedView } from "../client/guided-view";
@@ -21,7 +21,7 @@ jest.mock("@getpaseo/plugin/client/ui", () => {
   const ScrollView = forwardRef(function ScrollView(props: object, ref) {
     const host = useRef<HostView>(null);
     useImperativeHandle(ref, () => Object.assign(host.current ?? {}, { scrollTo: () => undefined }));
-    return createElement(View, { ...props, ref: host });
+    return createElement(View, { ...props, ref: host, testID: "scroll" });
   });
   return { Icon: () => null, Loading: () => null, TextInput: Text, ScrollView };
 });
@@ -188,6 +188,33 @@ test("a file however long starts open, cut short rather than collapsed", () => {
     </QueryClientProvider>,
   );
   expect(screen.getByLabelText("Collapse long.ts")).toBeTruthy();
+});
+
+test("a section's file caps hold as its files fold and unfold", () => {
+  const addedLines = (path: string, count: number): string[] => [
+    `diff --git a/${path} b/${path}`,
+    "new file mode 100644",
+    "--- /dev/null",
+    `+++ b/${path}`,
+    `@@ -0,0 +1,${count} @@`,
+    ...Array.from({ length: count }, (_, i) => `+line ${i}`),
+  ];
+  const bigRaw = [...addedLines("read.ts", 1300), ...addedLines("made.ts", 900), ""].join("\n");
+  const facts = { generated: { "made.ts": true }, sizes: {}, lfs: [] };
+  const bigDiff = parseDiff(bigRaw, facts);
+  const regions = bigDiff.files.flatMap((file): GuideRecord["sections"][number]["regions"] =>
+    file.hunks.map((hunk) => ({ kind: "lines", hunkId: hunk.id, start: 0, end: hunk.lines.length - 1 })),
+  );
+  const guide = { ...record, raw: bigRaw, facts, sections: [{ id: "s1", title: "Big", description: "", regions }] };
+  renderGuide(false, "paged", () => undefined, false, { guide: { job: null, record: guide, diff: bigDiff } });
+  act(() => screen.getAllByTestId("scroll").at(-1)?.props.onLayout({ nativeEvent: { layout: { height: 100_000 } } }));
+  const cut = /^Show (full diff|[\d,]+ more lines)/;
+  expect(screen.queryByText(cut)).toBeNull();
+
+  fireEvent.press(screen.getByLabelText("Expand made.ts"));
+
+  expect(screen.getByLabelText("Collapse made.ts")).toBeTruthy();
+  expect(screen.queryByText(cut)).toBeNull();
 });
 
 test("an analysis under way offers to cancel it", () => {
