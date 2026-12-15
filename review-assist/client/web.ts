@@ -79,6 +79,27 @@ interface DomElement {
   getBoundingClientRect(): { readonly left: number; readonly right: number; readonly bottom: number };
 }
 
+interface MouseCrossing {
+  readonly target: MouseNode;
+  readonly relatedTarget: MouseNode | null;
+  readonly clientX: number;
+  readonly clientY: number;
+  stopPropagation(): void;
+}
+
+interface MouseNode {
+  readonly style: { readonly left: string; readonly top: string; readonly width: string; readonly height: string };
+  closest(selector: string): MouseNode | null;
+  contains(node: MouseNode): boolean;
+  dispatchEvent(event: MouseEvent): boolean;
+  addEventListener(type: "mouseleave" | "mousemove", listener: (event: MouseCrossing) => void, capture: boolean): void;
+  removeEventListener(type: "mouseleave" | "mousemove", listener: (event: MouseCrossing) => void, capture: boolean): void;
+}
+
+declare class MouseEvent {
+  constructor(type: "mouseleave", init: { clientX: number; clientY: number });
+}
+
 interface PointerTarget {
   addEventListener(type: "pointerdown", listener: (event: { readonly target: unknown }) => void, capture: boolean): void;
   removeEventListener(type: "pointerdown", listener: (event: { readonly target: unknown }) => void, capture: boolean): void;
@@ -94,6 +115,9 @@ declare class Worker {
 
 const STICKY_STYLE_ID = "review-assist-sticky";
 const UI_SMALL_TEXT_VAR = "--review-assist-small-text";
+const HOVER_SELECTOR = ".monaco-resizable-hover";
+// 1px over Monaco's own 3px, for fractional positions.
+const HOVER_EDGE_PX = 4;
 const EDITOR_HOST_CLASS = "review-editor-host";
 /** Over the editor's own layers, such as its scrollbars, and under its context menu. */
 export const EDITOR_LAYERS_Z_INDEX = 100;
@@ -213,6 +237,61 @@ export function keepMovedCodeCompare(container: object, editors: readonly CodeEd
   };
   node.addEventListener("pointerdown", onPointerDown, true);
   return () => node.removeEventListener("pointerdown", onPointerDown, true);
+}
+
+/** Stops Monaco closing a hover rendered outside its editor when the pointer moves from the editor onto it; returns a stop. */
+export function keepHoverOnPointerCrossing(container: object): () => void {
+  const editor = container as unknown as MouseNode;
+  let crossing: { readonly hover: MouseNode; readonly exited: MouseNode[] } | null = null;
+  const end = (): void => {
+    crossing?.hover.removeEventListener("mousemove", onHoverMove, false);
+    crossing?.hover.removeEventListener("mouseleave", onHoverLeave, false);
+    crossing = null;
+  };
+  const replay = ({ clientX, clientY }: MouseCrossing): void => {
+    const exited = crossing?.exited ?? [];
+    end();
+    for (const node of exited) node.dispatchEvent(new MouseEvent("mouseleave", { clientX, clientY }));
+  };
+  const onLeave = (event: MouseCrossing): void => {
+    const hover = event.relatedTarget?.closest(HOVER_SELECTOR) ?? null;
+    if (hover == null) return;
+    // Monaco keeps the hover only if the leave lands 3px inside it; a crossing is always at its edge.
+    event.stopPropagation();
+    if (crossing?.hover !== hover) {
+      end();
+      crossing = { hover, exited: [] };
+      hover.addEventListener("mousemove", onHoverMove, false);
+      hover.addEventListener("mouseleave", onHoverLeave, false);
+    }
+    crossing.exited.push(event.target);
+  };
+  const onHoverMove = (event: MouseCrossing): void => {
+    if (crossing == null) return;
+    // Else Monaco's document _mouseLeaveMonitor reads this move as a leave at the edge.
+    if (atHoverEdge(crossing.hover, event)) event.stopPropagation();
+    else replay(event);
+  };
+  const onHoverLeave = (event: MouseCrossing): void => {
+    if (event.relatedTarget != null && editor.contains(event.relatedTarget)) end();
+    else replay(event);
+  };
+  editor.addEventListener("mouseleave", onLeave, true);
+  return () => {
+    end();
+    editor.removeEventListener("mouseleave", onLeave, true);
+  };
+}
+
+function atHoverEdge(hover: MouseNode, { clientX, clientY }: MouseCrossing): boolean {
+  const [left, top, width, height] = [hover.style.left, hover.style.top, hover.style.width, hover.style.height].map(parseFloat);
+  if (![left, top, width, height].every(Number.isFinite)) return false;
+  const inside =
+    clientX >= left + HOVER_EDGE_PX &&
+    clientX <= left + width - HOVER_EDGE_PX &&
+    clientY >= top + HOVER_EDGE_PX &&
+    clientY <= top + height - HOVER_EDGE_PX;
+  return !inside;
 }
 
 /** Monaco styles overflow widgets through an ancestor carrying its root class. */

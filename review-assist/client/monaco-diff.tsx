@@ -38,7 +38,15 @@ import { type CodeSource, reviewMonaco } from "./monaco/review-monaco";
 import { syntaxRegions } from "./monaco/syntax-regions";
 import { THEME_NAME } from "./monaco/theme";
 import { useSyntaxDiff } from "./use-code";
-import { EDITOR_LAYERS_Z_INDEX, asEditorHost, asOverflowHost, keepMovedCodeCompare, scrollSidewaysOnWheel, signFirstDeletedRows } from "./web";
+import {
+  EDITOR_LAYERS_Z_INDEX,
+  asEditorHost,
+  asOverflowHost,
+  keepHoverOnPointerCrossing,
+  keepMovedCodeCompare,
+  scrollSidewaysOnWheel,
+  signFirstDeletedRows,
+} from "./web";
 import { ContentTop, PinnedHeight, useViewport } from "./windowed-rows";
 
 const SCROLLBAR_SIZE = 10;
@@ -269,6 +277,11 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
     if (editors?.diff == null || container == null) return;
     return signFirstDeletedRows(container);
   }, [editors, container]);
+
+  useEffect(() => {
+    if (container == null) return;
+    return keepHoverOnPointerCrossing(container);
+  }, [container]);
 
   useEffect(() => {
     const editor = editors?.modified ?? editors?.original;
