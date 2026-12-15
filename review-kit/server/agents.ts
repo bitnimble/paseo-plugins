@@ -2,7 +2,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { isEdit, rangeDescription, rangeLabel } from "../shared/comments";
 import { failed, messageOf } from "../shared/errors";
-import type { AgentChoice, DraftComment, Reviewer, submitRpc } from "../shared/protocol";
+import type { DraftComment, Reviewer, submitRpc } from "../shared/protocol";
 import type { ReviewStates } from "./review-state";
 import type { Target } from "./slots";
 import { applySuggestions, outdatedComments } from "./suggestions";
@@ -13,18 +13,6 @@ const DEFAULT_MESSAGE = "Please address these review comments.";
 const OUTDATED_NOTE =
   "written against an older version of the file; its lines have changed or moved since, so go by the quoted code, not the line numbers";
 const NEW_AGENT_TITLE = "Address review comments";
-
-export async function workspaceAgents(paseo: Paseo, workspaceId: string): Promise<AgentChoice[]> {
-  const { entries } = await paseo.agents.list();
-  return entries
-    .map(({ agent }) => agent)
-    .filter(
-      (agent) =>
-        agent.workspaceId === workspaceId && agent.archivedAt == null && agent.labels["review-assist"] == null,
-    )
-    .sort((a, b) => (b.lastUserMessageAt ?? b.updatedAt).localeCompare(a.lastUserMessageAt ?? a.updatedAt))
-    .map(({ id, title, provider, status }) => ({ id, title, provider, status }));
-}
 
 /**
  * Makes the suggested edits, then sends the rest of the comments; either way, drops what it handled.

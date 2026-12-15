@@ -13,7 +13,6 @@ import { Text, View } from "react-native";
 import { MarkdownSettings } from "../kit/client/markdown-settings";
 import { MENU_HOST_Z_INDEX, MenuBackdrop } from "../kit/client/menu";
 import { ModelMenu } from "../kit/client/model-menu";
-import { UpdateSettings } from "../kit/client/update-settings";
 import { messageOf } from "../kit/shared/errors";
 import { difftasticStatusRpc } from "../shared/protocol";
 import { type SectionOrder, reviewSettings } from "../shared/settings";
@@ -58,7 +57,6 @@ export function ReviewSettingsScreen(props: PluginSurfaceProps) {
       <ModelSettings {...props} menu={menu} onMenu={setMenu} />
       <DiffSettings />
       <MarkdownSettings />
-      <UpdateSettings />
     </View>
   );
 }

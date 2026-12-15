@@ -3,6 +3,7 @@ import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import { ChangeStats, FileLabel } from "../kit/client/controls";
+import { fontSizes } from "../kit/client/font-sizes";
 import { tint } from "../kit/client/palette";
 import type { DiffFile } from "../kit/shared/diff";
 import type { ViewOptions } from "../shared/settings";
@@ -117,7 +118,7 @@ export function Split({
               borderWidth: 1,
               borderColor: theme.colors.border,
               color: theme.colors.foreground,
-              fontSize: 14,
+              fontSize: fontSizes(theme).base,
             }}
           />
           <FileFilter.Provider value={filter}>
@@ -204,7 +205,7 @@ export function PaneHeading({ theme, children }: { theme: PluginTheme; children:
     <Text
       style={{
         color: theme.colors.foregroundMuted,
-        fontSize: 12,
+        fontSize: fontSizes(theme).sm,
         paddingHorizontal: 12,
         paddingTop: 12,
         paddingBottom: 6,
@@ -316,7 +317,7 @@ function DirectoryRow({
       })}
     >
       <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
-      <Text style={{ flex: 1, fontSize: 14, color: theme.colors.foregroundMuted }} numberOfLines={1}>
+      <Text style={{ flex: 1, fontSize: fontSizes(theme).base, color: theme.colors.foregroundMuted }} numberOfLines={1}>
         {name}
       </Text>
     </Pressable>
@@ -360,7 +361,7 @@ function FileRow({
       {comments === 0 ? null : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
           <Icon name="MessageSquare" size={12} color={theme.colors.foregroundMuted} />
-          <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>{comments}</Text>
+          <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted }}>{comments}</Text>
         </View>
       )}
       <ChangeStats theme={theme} file={file} additions={additions} deletions={deletions} />

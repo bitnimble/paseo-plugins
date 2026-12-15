@@ -32,7 +32,7 @@ import {
 } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
 import { syntaxLineChanges } from "../shared/syntax-lines";
-import { CODE_FONT_SIZE, CODE_LINE_HEIGHT, type DiffStyles } from "./diff-styles";
+import { type CodeMetrics, type DiffStyles, numberGutterWidth } from "./diff-styles";
 import type { CodeSource } from "./monaco/review-monaco";
 import type { SyntaxPalette } from "../kit/client/syntax-colors";
 import { LanguageFeatures, type PeekAt, type PeekTarget, PeekView } from "./peek";
@@ -158,7 +158,8 @@ export function NativeBody({
               </Animated.View>
             ),
         };
-  const gutter = gutterWidth(block.file);
+  const gutter = gutterWidth(block.file, styles.metrics);
+  const lineHeight = styles.metrics.lineHeight;
   const rows = { file: block.file, gutter, view, styles, syntax, palette, cards, comments, slot, peek, partners };
   const gap = (from: number, to: number): WindowedRow[] =>
     to <= from
@@ -167,7 +168,7 @@ export function NativeBody({
           {
             key: `gap:${from}`,
             pinned: false,
-            estimate: CODE_LINE_HEIGHT,
+            estimate: lineHeight,
             render: () => (
               <GapRow
                 from={from}
@@ -189,7 +190,7 @@ export function NativeBody({
             {
               key: `header:${i}`,
               pinned: false,
-              estimate: CODE_LINE_HEIGHT,
+              estimate: lineHeight,
               render: () => <MutedRow text={hunk.header} gutter={gutter} styles={styles} />,
             },
           ]
@@ -332,7 +333,7 @@ function hunkRows(
       return {
         key: `${lineKey(row.left)}|${lineKey(row.right)}`,
         pinned: holdsDraft(indexes),
-        estimate: CODE_LINE_HEIGHT,
+        estimate: styles.metrics.lineHeight,
         render: () => (
           <>
             <SplitLineRow row={row} gutter={gutter} gutterFor={gutterFor} edges={[oldEdges[i], newEdges[i]]} {...cell} />
@@ -349,7 +350,7 @@ function hunkRows(
     return lines.map((line, i) => ({
       key: lineKey(line),
       pinned: holdsDraft([i]),
-      estimate: CODE_LINE_HEIGHT,
+      estimate: styles.metrics.lineHeight,
       render: () => (
         <>
           <LineRow line={line} gutter={gutter} wrap={!scrollsSideways(view)} press={gutterFor(line)} edge={edges[i]} {...cell} />
@@ -558,12 +559,12 @@ function lineLook(line: DiffLine, styles: DiffStyles): { row: DiffStyles["row"];
   return { row: styles.row, number: styles.number };
 }
 
-function gutterWidth(file: DiffFile): number {
+function gutterWidth(file: DiffFile, metrics: CodeMetrics): number {
   let largest = 0;
   for (const hunk of file.hunks) {
     for (const line of hunk.lines) {
       largest = Math.max(largest, line.oldNumber ?? 0, line.newNumber ?? 0);
     }
   }
-  return Math.max(2, String(largest).length) * Math.ceil(CODE_FONT_SIZE * 0.62) + 12;
+  return numberGutterWidth(metrics, Math.max(2, String(largest).length));
 }

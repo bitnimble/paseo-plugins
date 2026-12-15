@@ -12,6 +12,7 @@ import {
   changesThrough,
   changesToShow,
   hunksOf,
+  sectionChangeLimits,
   shownChangeCount,
   takeChanges,
   wholeFileLines,
@@ -171,6 +172,26 @@ test("hiding whitespace shows a whitespace-only edit as unchanged on both sides"
   assert.equal(sides.original.text, sides.modified.text);
   assert.deepEqual(blockHunks(block, true).hunks, []);
   assert.notEqual(blockSides(block, "x\ny\n", false).original.text, "x\ny\n");
+});
+
+test("a section within its budget shows every file whole, however large one is", () => {
+  assert.deepEqual(sectionChangeLimits([1300, 200, 400]), [Infinity, Infinity, Infinity]);
+});
+
+test("a section over its budget cuts its largest files first, only as far as it takes to fit", () => {
+  assert.deepEqual(sectionChangeLimits([1300, 900, 700, 300]), [500, 500, Infinity, Infinity]);
+});
+
+test("a section cuts only once past its budget, and the earlier of two equal files first", () => {
+  assert.deepEqual(sectionChangeLimits([1499, 501]), [Infinity, Infinity]);
+  assert.deepEqual(sectionChangeLimits([1500, 501]), [500, Infinity]);
+  assert.deepEqual(sectionChangeLimits([1000, 1001]), [Infinity, 500]);
+  assert.deepEqual(sectionChangeLimits([1000, 1000, 1]), [500, Infinity, Infinity]);
+});
+
+test("a section over its budget with no file above the cut shows them all", () => {
+  assert.deepEqual(sectionChangeLimits([450, 450, 450, 450, 450]), [Infinity, Infinity, Infinity, Infinity, Infinity]);
+  assert.deepEqual(sectionChangeLimits([3000, 480, 480, 480, 480]), [500, Infinity, Infinity, Infinity, Infinity]);
 });
 
 test("a change limit ends both sides before the first change past it", () => {

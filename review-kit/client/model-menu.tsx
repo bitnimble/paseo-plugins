@@ -3,6 +3,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, type RefObject, useState } from "react";
 import { Pressable, Text, type View } from "react-native";
 import { type ProviderChoice, automaticChoice, modelChoices, providerChoices } from "../shared/models";
+import { fontSizes } from "./font-sizes";
 import { Dropdown, MenuItem, MenuSeparator } from "./menu";
 import { useProviders } from "./use-providers";
 
@@ -33,7 +34,7 @@ export function BrowserBack({
       }}
     >
       <Icon name="ChevronLeft" size={16} color={theme.colors.foregroundMuted} />
-      <Text style={{ fontSize: 14, fontWeight: "600", color: theme.colors.foreground }}>{title}</Text>
+      <Text style={{ fontSize: fontSizes(theme).base, fontWeight: "600", color: theme.colors.foreground }}>{title}</Text>
     </Pressable>
   );
 }
@@ -202,7 +203,7 @@ function ModelList({
         />
         <MenuSeparator theme={theme} />
         {providers.length > 0 ? null : (
-          <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted, paddingHorizontal: 12, paddingVertical: 4 }}>
+          <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted, paddingHorizontal: 12, paddingVertical: 4 }}>
             {finding ? "Finding the available models…" : "No agent provider is ready."}
           </Text>
         )}

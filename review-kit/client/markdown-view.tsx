@@ -1,4 +1,4 @@
-import type { PluginTheme } from "@getpaseo/plugin";
+import type { PluginFontSizes, PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -41,6 +41,7 @@ import {
 } from "./comments";
 import type { FileText } from "./file-text";
 import { useImageSize } from "./image-size";
+import { codeLineHeight, fontSizes, textLineHeight } from "./font-sizes";
 import { type MarkdownFind, useFindState } from "./markdown-find";
 import { MermaidDiagram } from "./mermaid-view";
 import { usePackedRpc } from "./packed";
@@ -51,11 +52,9 @@ import { type SyntaxPalette, coloredTokens, useSyntaxPalette } from "./syntax-co
 import { HOVER_LINK, hasMouse, installLinkStyle, selectedTextIn } from "./web";
 
 const CONTEXT_BLOCKS = 2;
-const HEADING_SIZES = [24, 20, 17, 15, 14, 13];
+const HEADING_SCALES = [1.6, 1.4, 1.2, 1.1, 1, 1];
 const LIST_INDENT = 22;
 const THIN_SPACE = String.fromCharCode(0x2009);
-const TEXT_LINE = 21;
-const CODE_LINE = 18;
 const CODE_PADDING = 6;
 const ENTRY_PADDING = 4;
 const HEADING_GAP = 4;
@@ -63,7 +62,6 @@ const TABLE_CELL_PADDING = 4;
 const TAP_AFTER_SELECTION_MS = 400;
 const MIN_FOLDABLE_ROWS = 6;
 const MAX_IMAGE_HEIGHT = 320;
-const INLINE_CODE_SCALE = 0.8;
 const REMOTE_IMAGE = /^(https?|data):/i;
 const WEB_IMAGE_HOST = /^https?:\/\/([^/?#]+)/i;
 
@@ -758,7 +756,7 @@ function EntryView({
           styles={styles}
           span={entry.lines}
           gutter={gutter}
-          firstLine={firstLine(block)}
+          firstLine={firstLine(styles, block)}
           revealed={current == null ? null : moves}
           style={styles.blockRow}
         >
@@ -826,8 +824,8 @@ function EntryView({
               gutter={gutter}
               firstLine={
                 block.kind === "code"
-                  ? { offset: top ? CODE_PADDING : 0, height: CODE_LINE }
-                  : { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: TEXT_LINE }
+                  ? { offset: top ? CODE_PADDING : 0, height: styles.lines.code }
+                  : { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: styles.lines.text }
               }
               markedCell={markedCell(row) != null}
               revealed={current?.row === row ? moves : null}
@@ -874,26 +872,22 @@ function FoldToggle({
 }
 
 /** Where a block's first line sits, to centre the "+" on. */
-function firstLine(block: MarkdownBlock): { offset: number; height: number } {
+function firstLine(styles: MarkdownStyles, block: MarkdownBlock): { offset: number; height: number } {
   switch (block.kind) {
     case "heading":
-      return { offset: HEADING_GAP, height: headingLineHeight(headingSize(block.depth)) };
+      return { offset: HEADING_GAP, height: headingSize(styles, block.depth).lineHeight };
     case "code":
-      return { offset: CODE_PADDING, height: CODE_LINE };
+      return { offset: CODE_PADDING, height: styles.lines.code };
     case "table":
-      return { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: TEXT_LINE };
+      return { offset: TABLE_CELL_PADDING + StyleSheet.hairlineWidth, height: styles.lines.text };
     case "text":
     case "rule":
-      return { offset: 0, height: TEXT_LINE };
+      return { offset: 0, height: styles.lines.text };
   }
 }
 
-function headingSize(depth: number): number {
-  return HEADING_SIZES[Math.min(depth, HEADING_SIZES.length) - 1];
-}
-
-function headingLineHeight(fontSize: number): number {
-  return Math.round(fontSize * 1.35);
+function headingSize(styles: MarkdownStyles, depth: number): { fontSize: number; lineHeight: number } {
+  return styles.headings[Math.min(depth, styles.headings.length) - 1];
 }
 
 /** `content` inside its list item and quotes; only the `first` row of a block shows the item's marker. */
@@ -1048,13 +1042,11 @@ function BlockView({
 }) {
   switch (block.kind) {
     case "heading": {
-      const fontSize = headingSize(block.depth);
-      const size = { fontSize, lineHeight: headingLineHeight(fontSize) };
       return (
         <Runs
           theme={theme}
           styles={styles}
-          style={[styles.heading, size]}
+          style={[styles.heading, headingSize(styles, block.depth)]}
           runs={block.runs}
           linkOpener={linkOpener}
           marks={marks(null, null)}
@@ -1341,7 +1333,7 @@ function Runs({
   const { colors } = theme;
   const text = runsText(runs);
   const fontSize = StyleSheet.flatten(style)?.fontSize;
-  const codeSize = fontSize == null ? undefined : Math.round(fontSize * INLINE_CODE_SCALE);
+  const codeSize = fontSize == null ? undefined : Math.round(fontSize * styles.inlineCodeScale);
   let at = 0;
   return (
     <SelectableText
@@ -1410,7 +1402,22 @@ function linksOf(runs: readonly MarkdownRun[]): Link[] {
 }
 
 function createStyles(theme: PluginTheme) {
+  const sizes = fontSizes(theme);
+  const lines = { text: textLineHeight(sizes.content), code: codeLineHeight(sizes.code) };
+  return {
+    lines,
+    headings: HEADING_SCALES.map((scale) => ({
+      fontSize: Math.round(sizes.content * scale),
+      lineHeight: Math.round(sizes.content * scale * 1.3),
+    })),
+    inlineCodeScale: sizes.code / sizes.content,
+    ...createSheet(theme, sizes, lines),
+  };
+}
+
+function createSheet(theme: PluginTheme, sizes: PluginFontSizes, lines: { text: number; code: number }) {
   const { colors } = theme;
+  const { text: textLine, code: codeLine } = lines;
   return StyleSheet.create({
     document: { paddingVertical: 8 },
     entry: { borderLeftWidth: 3 },
@@ -1422,11 +1429,11 @@ function createStyles(theme: PluginTheme) {
     gutter: { width: 24, alignItems: "center", justifyContent: "center", userSelect: "none" },
     add: { width: 16, height: 16, borderRadius: 4, alignItems: "center", justifyContent: "center" },
     item: { flexDirection: "row" },
-    marker: { width: LIST_INDENT, fontSize: 14, lineHeight: TEXT_LINE, color: colors.foregroundMuted },
+    marker: { width: LIST_INDENT, fontSize: sizes.content, lineHeight: textLine, color: colors.foregroundMuted },
     fill: { flex: 1, minWidth: 0 },
     quote: { borderLeftWidth: 3, borderLeftColor: colors.border, paddingLeft: 10 },
     heading: { fontWeight: "600", color: colors.foreground, marginTop: HEADING_GAP },
-    text: { fontSize: 14, lineHeight: TEXT_LINE, color: colors.foreground },
+    text: { fontSize: sizes.content, lineHeight: textLine, color: colors.foreground },
     strong: { fontWeight: "700" },
     struck: { textDecorationLine: "line-through" },
     codeRun: { backgroundColor: colors.surface1, overflow: "hidden" },
@@ -1434,8 +1441,8 @@ function createStyles(theme: PluginTheme) {
     codeBottom: { borderBottomLeftRadius: 6, borderBottomRightRadius: 6, paddingBottom: CODE_PADDING },
     codeLine: {
       fontFamily: MONOSPACE,
-      fontSize: 12,
-      lineHeight: CODE_LINE,
+      fontSize: sizes.code,
+      lineHeight: codeLine,
       paddingHorizontal: 10,
       color: colors.foreground,
     },
@@ -1452,9 +1459,9 @@ function createStyles(theme: PluginTheme) {
     cell: { flex: 1, minWidth: 0, paddingHorizontal: 8, paddingVertical: TABLE_CELL_PADDING },
     rule: { height: 1, backgroundColor: colors.border, marginVertical: 10 },
     diagram: { gap: 6 },
-    note: { fontSize: 12, lineHeight: 18, color: colors.foregroundMuted },
+    note: { fontSize: sizes.sm, lineHeight: textLineHeight(sizes.sm), color: colors.foregroundMuted },
     hidden: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, paddingVertical: 6 },
-    hiddenLabel: { fontSize: 12, color: colors.foregroundMuted },
+    hiddenLabel: { fontSize: sizes.sm, color: colors.foregroundMuted },
     section: { flexDirection: "row", alignItems: "center", gap: 8 },
     link: { color: linkColor(theme) },
     match: { backgroundColor: tint(colors.statusWarning, 0.35) },
@@ -1463,6 +1470,10 @@ function createStyles(theme: PluginTheme) {
     images: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
     image: { maxWidth: "100%", borderRadius: 8 },
     toggle: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 2 },
-    toggleLabel: { fontSize: 12, lineHeight: CODE_LINE, color: colors.foregroundMuted },
+    toggleLabel: {
+      fontSize: sizes.sm,
+      lineHeight: Math.max(codeLine, textLineHeight(sizes.sm)),
+      color: colors.foregroundMuted,
+    },
   });
 }

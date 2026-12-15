@@ -4,6 +4,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { detailsOf } from "../shared/errors";
 import { Button } from "./controls";
+import { fontSizes } from "./font-sizes";
 import { MONOSPACE } from "./palette";
 
 interface Props {
@@ -33,14 +34,14 @@ export class ErrorBoundary extends Component<Props, State> {
     if (details == null) return children;
     return (
       <View style={{ flex: 1, gap: 12, padding: 16, backgroundColor: theme.colors.surface0 }}>
-        <Text style={{ color: theme.colors.statusDanger, fontSize: 14, fontWeight: "600" }}>
+        <Text style={{ color: theme.colors.statusDanger, fontSize: fontSizes(theme).base, fontWeight: "600" }}>
           The review panel crashed
         </Text>
         <View style={{ flexDirection: "row" }}>
           <Button theme={theme} label="Try again" icon="RefreshCw" onPress={() => this.setState({ details: null })} />
         </View>
         <ScrollView style={{ flex: 1 }}>
-          <Text selectable style={{ color: theme.colors.foregroundMuted, fontFamily: MONOSPACE, fontSize: 12 }}>
+          <Text selectable style={{ color: theme.colors.foregroundMuted, fontFamily: MONOSPACE, fontSize: fontSizes(theme).code }}>
             {details}
           </Text>
         </ScrollView>

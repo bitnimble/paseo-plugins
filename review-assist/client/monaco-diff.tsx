@@ -21,7 +21,7 @@ import { detailsOf } from "../kit/shared/errors";
 import { type BlockSides, CONTEXT_LINES, type Side, blockSides } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
 import type { LineReveal } from "./diff-list";
-import { CODE_FONT_SIZE, CODE_LINE_HEIGHT } from "./diff-styles";
+import { type CodeMetrics, codeMetrics } from "./diff-styles";
 import type {
   CodeEditor,
   Decoration,
@@ -110,7 +110,8 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
   const [settled, setSettled] = useState<Editors | null>(null);
   const [laidOut, setLaidOut] = useState<BlockSides | null>(null);
   const [nativeFirst, setNativeFirst] = useState(() => !reviewMonaco.loaded);
-  const [height, setHeight] = useState(() => estimateHeight(block));
+  const metrics = useMemo(() => codeMetrics(theme), [theme]);
+  const [height, setHeight] = useState(() => estimateHeight(block, metrics));
   const [failed, setFailed] = useState(false);
   const [cardHeights, setCardHeights] = useState<ReadonlyMap<string, number>>(new Map());
   const [cardTops, setCardTops] = useState<ReadonlyMap<string, number>>(new Map());
@@ -132,7 +133,10 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
           const { view, theme, palette } = latest.current.props;
           reviewMonaco.applyTheme(monaco, theme, palette);
           const node = asEditorHost(container);
-          const options = { ...editorOptions(view, false), overflowWidgetsDomNode: asOverflowHost(overflowHost) };
+          const options = {
+            ...editorOptions(view, false, codeMetrics(theme)),
+            overflowWidgetsDomNode: asOverflowHost(overflowHost),
+          };
           if (single == null) {
             const diff = reviewMonaco.createDiffEditor(monaco, node, options);
             created = { monaco, diff, original: diff.getOriginalEditor(), modified: diff.getModifiedEditor() };
@@ -249,13 +253,13 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
 
   useEffect(() => {
     if (editors == null || disposed.current.has(editors)) return;
-    const options = editorOptions(view, syntax != null);
+    const options = editorOptions(view, syntax != null, metrics);
     if (editors.diff != null) editors.diff.updateOptions(options);
     else for (const editor of innerEditors(editors)) editor.updateOptions(options);
     // After the diff editor's own options, which set its sides' line numbers.
     editors.original?.updateOptions({ lineNumbers: realNumbers(sides.original, "old") });
     editors.modified?.updateOptions({ lineNumbers: realNumbers(sides.modified, "new") });
-  }, [editors, view, sides, syntax]);
+  }, [editors, view, sides, syntax, metrics]);
 
   useEffect(() => {
     if (editors != null) reviewMonaco.applyTheme(editors.monaco, theme, palette);
@@ -276,8 +280,8 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
 
   const ready = editors != null && settled === editors;
   const visible = ready && !nativeFirst;
-  const shown = Math.max(CODE_LINE_HEIGHT, viewport.height - pinned);
-  const frameHeight = visible ? Math.min(height, shown) : nativeFirst ? 0 : Math.min(estimateHeight(block), shown);
+  const shown = Math.max(metrics.lineHeight, viewport.height - pinned);
+  const frameHeight = visible ? Math.min(height, shown) : nativeFirst ? 0 : Math.min(estimateHeight(block, metrics), shown);
   useEffect(() => {
     const editor = editors?.modified ?? editors?.original;
     if (!visible || editors == null || editor == null || disposed.current.has(editors)) return;
@@ -329,7 +333,8 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
       // Stop once the reader has scrolled elsewhere.
       if (!live() || (placed != null && Math.abs(viewport.offset() - placed) > 1)) return;
       const { slotTop, pinned } = placement.current;
-      placed = slotTop + at.editor.getTopForLineNumber(at.line) - pinned - REVEAL_LINES_ABOVE * CODE_LINE_HEIGHT;
+      const { lineHeight } = codeMetrics(latest.current.props.theme);
+      placed = slotTop + at.editor.getTopForLineNumber(at.line) - pinned - REVEAL_LINES_ABOVE * lineHeight;
       viewport.scrollTo(placed);
     };
     place();
@@ -493,8 +498,8 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
   );
 }
 
-export function estimateHeight(block: FileBlock): number {
-  return Math.min(blockLines(block), 40) * CODE_LINE_HEIGHT;
+export function estimateHeight(block: FileBlock, metrics: CodeMetrics): number {
+  return Math.min(blockLines(block), 40) * metrics.lineHeight;
 }
 
 /** Monaco shows a blank line after a final newline; kept where it is the change. */
@@ -572,7 +577,7 @@ function innerEditors(editors: Editors): CodeEditor[] {
   return [editors.original, editors.modified].filter((editor) => editor != null);
 }
 
-function editorOptions(view: ViewOptions, syntaxAware: boolean): Readonly<Record<string, unknown>> {
+function editorOptions(view: ViewOptions, syntaxAware: boolean, metrics: CodeMetrics): Readonly<Record<string, unknown>> {
   return {
     // A syntax-aware diff's inner changes include empty ones on each line pair, only for aligning them.
     showEmptyDecorations: !syntaxAware,
@@ -602,8 +607,8 @@ function editorOptions(view: ViewOptions, syntaxAware: boolean): Readonly<Record
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     fontFamily: MONOSPACE,
-    fontSize: CODE_FONT_SIZE,
-    lineHeight: CODE_LINE_HEIGHT,
+    fontSize: metrics.fontSize,
+    lineHeight: metrics.lineHeight,
     lineNumbersMinChars: 3,
     folding: false,
     glyphMargin: true,

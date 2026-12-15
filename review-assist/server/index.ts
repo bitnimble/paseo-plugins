@@ -10,6 +10,7 @@ import {
   diffRpc,
   difftasticStatusRpc,
   fileRpc,
+  cancelGenerationRpc,
   generateRpc,
   guideJobRpc,
   guideRpc,
@@ -87,7 +88,11 @@ export default function contribute(server: PluginServerContext): () => Promise<v
   });
   server.handle(guideJobRpc, (input) => ({ job: store.job(input) }));
   server.handle(generateRpc, (input, { paseo }) => ({ job: store.generate(input, paseo) }));
-  const stopReviews = handleReviews(server, PLUGIN_ID, repoRoot);
+  server.handle(cancelGenerationRpc, (input) => {
+    store.cancel(input);
+    return {};
+  });
+  handleReviews(server, PLUGIN_ID, repoRoot);
   handlePacked(server, fileRpc, async ({ root, tree, path }) =>
     (await rootRefusal(root)) ??
     (tree == null ? languageServers.readFile(root, path) : trees.read(root, tree, path)).then(
@@ -138,8 +143,8 @@ export default function contribute(server: PluginServerContext): () => Promise<v
     languageServers.hold(root, leaseId);
     return {};
   });
-  return async () => {
-    stopReviews();
-    await languageServers.dispose();
+  return () => {
+    store.dispose();
+    return languageServers.dispose();
   };
 }

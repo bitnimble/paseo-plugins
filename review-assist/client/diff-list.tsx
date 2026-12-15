@@ -9,9 +9,9 @@ import { type CommentStore, useCommentDrafts } from "../kit/client/use-comment-d
 import { ScrollLock } from "../kit/client/zoomable-image";
 import { type FileBlock, blockLines } from "../kit/shared/blocks";
 import type { DraftComment } from "../kit/shared/protocol";
-import { CAPPED_CHANGES } from "../kit/shared/sides";
+import { CAPPED_CHANGES, sectionChangeLimits, shownChangeCount } from "../kit/shared/sides";
 import type { ViewOptions } from "../shared/settings";
-import { CODE_LINE_HEIGHT, FILE_HEADER_HEIGHT, createStyles } from "./diff-styles";
+import { createStyles } from "./diff-styles";
 import { FileBlockView } from "./file-block";
 import type { ReviewLine } from "./line-changes";
 import type { CodeSource } from "./monaco/review-monaco";
@@ -77,6 +77,8 @@ interface DiffListProps {
   /** Holds restore off until the saved place has loaded, so mount position is not persisted over it. */
   readonly restoreReady?: boolean;
   readonly onRestored?: () => void;
+  /** Caps the largest files only when they push all the blocks past a budget, rather than each file on its own. */
+  readonly cappedBySection?: boolean;
 }
 
 interface Folding {
@@ -87,7 +89,7 @@ interface Folding {
 }
 
 export function DiffList(props: DiffListProps) {
-  const { blocks, source, theme, view, target, fold, viewed, header, footer, restoreReady } = props;
+  const { blocks, source, theme, view, target, fold, viewed, header, footer, restoreReady, cappedBySection = false } = props;
   const list = useRef<ScrollListHandle>(null);
   const [folding, setFolding] = useState<Folding>(() => ({ base: fold?.collapsed ?? null, overrides: new Map() }));
   const [changeLimits, setChangeLimits] = useState<ReadonlyMap<string, number>>(new Map());
@@ -233,12 +235,22 @@ export function DiffList(props: DiffListProps) {
     settleAt(restore.block, restore.within, finish);
   }, [restoreReady, settleAt]);
 
+  const isCollapsed = (item: FileBlock, index: number): boolean =>
+    folding.overrides.get(foldKeyOf(item, index)) ?? folding.base ?? (viewed?.isViewed(item) === true || item.file.generated);
+  const changeCounts = useMemo(
+    () => (cappedBySection ? blocks.map((item) => shownChangeCount(item, view.hideWhitespace)) : null),
+    [cappedBySection, blocks, view.hideWhitespace],
+  );
+  const sectionLimits =
+    changeCounts == null
+      ? null
+      : sectionChangeLimits(changeCounts.map((count, index) => (isCollapsed(blocks[index], index) ? 0 : count)));
   const rows: WindowedRow[] = [
     ...(header == null ? [] : [fixedRow("header", header)]),
     ...blocks.flatMap((item, index): WindowedRow[] => {
       const isViewed = viewed?.isViewed(item) ?? null;
       const foldKey = foldKeyOf(item, index);
-      const collapsed = folding.overrides.get(foldKey) ?? folding.base ?? (isViewed === true || item.file.generated);
+      const collapsed = isCollapsed(item, index);
       const fileComments = commentsByFile.get(item.file.path) ?? NO_COMMENTS;
       const fileDraft =
         draft != null && draftPath(draft) === item.file.path && (draft.kind === "edit" || draft.blockKey === foldKey)
@@ -248,7 +260,7 @@ export function DiffList(props: DiffListProps) {
         key: blockKey(item, index),
         blockIndex: index,
         pinned: fileDraft != null,
-        estimate: FILE_HEADER_HEIGHT + (collapsed ? 0 : blockLines(item) * CODE_LINE_HEIGHT),
+        estimate: styles.headerHeight + (collapsed ? 0 : blockLines(item) * styles.metrics.lineHeight),
         render: () => (
           <FileBlockView
             block={item}
@@ -256,7 +268,7 @@ export function DiffList(props: DiffListProps) {
             source={source}
             overflowHost={overflowHost}
             collapsed={collapsed}
-            changeLimit={changeLimits.get(foldKey) ?? CAPPED_CHANGES}
+            changeLimit={changeLimits.get(foldKey) ?? sectionLimits?.[index] ?? CAPPED_CHANGES}
             onChangeLimit={setChangeLimit}
             visual={visualViews.get(foldKey) ?? defaultVisualView(item.file)}
             onVisual={setVisualView}

@@ -1,11 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { fontSizes } from "../../kit/client/font-sizes";
 import type { SyntaxPalette } from "../../kit/client/syntax-colors";
 import { hashText } from "../../kit/shared/hash";
 import { toHoverMarkdown, toLocations } from "../../shared/lsp";
 import type { LspMethod, MonacoAsset } from "../../shared/protocol";
-import { CODE_LINE_HEIGHT } from "../diff-styles";
+import { type CodeMetrics, codeMetrics } from "../diff-styles";
 import { type LineChanges, type ReviewLine, changesInModel } from "../line-changes";
-import { codeLinesNode, createDetachedNode, injectMonaco, jumpMarginNode } from "../web";
+import { codeLinesNode, createDetachedNode, injectMonaco, jumpMarginNode, setSmallTextSize } from "../web";
 import {
   type CodeEditor,
   type DiffEditor,
@@ -90,6 +91,7 @@ class ReviewMonaco {
   private readonly registrations: IDisposable[] = [];
   private readonly featureRoots = new Map<string, { projectId: string; holders: number }>();
   private themeKey = "";
+  private metrics: CodeMetrics = { fontSize: 0, lineHeight: 0 };
   private originals = 0;
   private lastDefinitions: MonacoLocation[] = [];
   private readonly changes = new Map<string, ReadonlyMap<string, LineChanges>>();
@@ -160,6 +162,12 @@ class ReviewMonaco {
   }
 
   applyTheme(monaco: Monaco, theme: PluginTheme, palette: SyntaxPalette): void {
+    setSmallTextSize(fontSizes(theme).sm);
+    const metrics = codeMetrics(theme);
+    if (metrics.fontSize !== this.metrics.fontSize || metrics.lineHeight !== this.metrics.lineHeight) {
+      this.metrics = metrics;
+      for (const mark of this.peekMarkers) mark();
+    }
     const key = JSON.stringify([theme.colors, palette]);
     if (key === this.themeKey) return;
     this.themeKey = key;
@@ -312,9 +320,9 @@ class ReviewMonaco {
         zones = (changes?.removed ?? []).map(({ afterLine, oldStart, lines }) =>
           accessor.addZone({
             afterLineNumber: afterLine,
-            heightInPx: lines.length * CODE_LINE_HEIGHT,
-            domNode: codeLinesNode(lines, "line-delete"),
-            marginDomNode: jumpMarginNode(JUMP_LABEL, jump({ side: "old", line: oldStart })),
+            heightInPx: lines.length * this.metrics.lineHeight,
+            domNode: codeLinesNode(lines, "line-delete", this.metrics),
+            marginDomNode: jumpMarginNode(JUMP_LABEL, this.metrics.lineHeight, jump({ side: "old", line: oldStart })),
           }),
         );
       });

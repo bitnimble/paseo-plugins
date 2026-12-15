@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
-import { after, describe, test } from "node:test";
-import { type Diagram, type DiagramNode, diffDiagrams, diffRows, diffSource } from "../kit/server/mermaid/diagram";
-import { MermaidRenderer } from "../kit/server/mermaid/renderer";
-import type { MermaidPalette } from "../kit/shared/protocol";
+import { createRequire } from "node:module";
+import { describe, test } from "node:test";
+import { MermaidRenderer } from "../kit/client/mermaid-renderer";
+import { type Diagram, type DiagramNode, diffDiagrams, diffRows, diffSource } from "../kit/mermaid/diagram";
+import type { Drawing, MermaidDrawer } from "../kit/mermaid/draw";
+import type { MermaidPalette, MermaidRequest } from "../kit/mermaid/messages";
+import { messageOf } from "../kit/shared/errors";
+
+// Built by `npm run build-mermaid-test`: the page's drawing, bundled to run on svgdom.
+const { drawer } = createRequire(import.meta.url)("../kit/mermaid/node-draw.cjs") as { drawer: MermaidDrawer };
 
 const node = (id: string, fields: Partial<DiagramNode> = {}): DiagramNode => ({
   id,
@@ -256,9 +262,7 @@ describe("diffRows", () => {
   });
 });
 
-describe("MermaidRenderer", () => {
-  const renderer = new MermaidRenderer();
-  after(() => renderer.dispose());
+describe("drawing", () => {
   const palette: MermaidPalette = {
     dark: true,
     background: "#181818",
@@ -270,9 +274,9 @@ describe("MermaidRenderer", () => {
     removed: "#ff0000",
     changed: "#ffaa00",
   };
-  const draw = (older: string, newer: string, format: "svg" | "png" = "svg") =>
-    renderer.draw({ kind: "diff", before: older, after: newer, format, palette, distance: 2 });
-  const svgOf = (uri: string) => decodeURIComponent(uri.slice(uri.indexOf(",") + 1));
+  const draw = (older: string, newer: string): Promise<Drawing> =>
+    drawer.diff({ kind: "diff", before: older, after: newer, palette, distance: 2 });
+  const drawAsWritten = (source: string): Promise<Drawing> => drawer.draw({ kind: "draw", source, palette });
   const nodeStyles = (svg: string, id: string) => {
     const start = svg.search(new RegExp(`<g[^>]*id="[^"]*-(?:flowchart|classId)-${id}-\\d+"`));
     if (start < 0) return null;
@@ -287,7 +291,7 @@ describe("MermaidRenderer", () => {
     );
     assert.equal(outcome.status, "ready");
     if (outcome.status !== "ready") return;
-    const svg = svgOf(outcome.uri);
+    const svg = outcome.svg;
     assert.match(nodeStyles(svg, "B") ?? "", /stroke:#ffaa00/);
     assert.match(nodeStyles(svg, "N") ?? "", /stroke:#00ff00/);
     assert.notEqual(nodeStyles(svg, "C"), null);
@@ -308,7 +312,7 @@ describe("MermaidRenderer", () => {
     const outcome = await draw(`flowchart LR\n  ${alpha}`, `flowchart LR\n  subgraph "New group"\n    N[Added]\n  end\n  ${alpha}`);
     assert.equal(outcome.status, "ready");
     if (outcome.status !== "ready") return;
-    const svg = svgOf(outcome.uri);
+    const svg = outcome.svg;
     assert.match(nodeStyles(svg, "N") ?? "", /stroke:#00ff00/);
     assert.equal(nodeStyles(svg, "A"), null);
   });
@@ -317,7 +321,7 @@ describe("MermaidRenderer", () => {
     const outcome = await draw("", "flowchart LR\n  A --> B");
     assert.equal(outcome.status, "ready");
     if (outcome.status !== "ready") return;
-    const svg = svgOf(outcome.uri);
+    const svg = outcome.svg;
     assert.match(nodeStyles(svg, "A") ?? "", /stroke:#00ff00/);
     assert.match(nodeStyles(svg, "B") ?? "", /stroke:#00ff00/);
     assert.equal(outcome.truncated, false);
@@ -327,7 +331,7 @@ describe("MermaidRenderer", () => {
     const outcome = await draw("flowchart LR\n  A[(Cold archive)]", "flowchart LR\n  A[(Glacier archive)]");
     assert.equal(outcome.status, "ready");
     if (outcome.status !== "ready") return;
-    const label = /class="label"[^>]*transform="translate\(([-\d.]+),/.exec(nodeStyles(svgOf(outcome.uri), "A") ?? "");
+    const label = /class="label"[^>]*transform="translate\(([-\d.]+),/.exec(nodeStyles(outcome.svg, "A") ?? "");
     assert.equal(Math.round(Number(label?.[1])), 0);
   });
 
@@ -338,7 +342,7 @@ describe("MermaidRenderer", () => {
     );
     assert.equal(outcome.status, "ready");
     if (outcome.status !== "ready") return;
-    const words = [...(nodeStyles(svgOf(outcome.uri), "A") ?? "").matchAll(/<tspan[^>]*style="([^"]*)"[^>]*>([^<]+)<\/tspan>/g)];
+    const words = [...(nodeStyles(outcome.svg, "A") ?? "").matchAll(/<tspan[^>]*style="([^"]*)"[^>]*>([^<]+)<\/tspan>/g)];
     assert.deepEqual(
       words.map(([, style, word]) => [word.trim(), style]),
       [
@@ -352,7 +356,7 @@ describe("MermaidRenderer", () => {
 
     const members = await draw("classDiagram\n  class A {\n    +int x\n  }", "classDiagram\n  class A {\n    +int y\n  }");
     if (members.status !== "ready") return assert.fail(members.status);
-    const texts = [...(nodeStyles(svgOf(members.uri), "A") ?? "").matchAll(/<text[^>]*style="([^"]*)"[^>]*>([^]*?)<\/text>/g)];
+    const texts = [...(nodeStyles(members.svg, "A") ?? "").matchAll(/<text[^>]*style="([^"]*)"[^>]*>([^]*?)<\/text>/g)];
     assert.deepEqual(
       texts.map(([, style, row]) => [row.replace(/<[^>]*>/g, "").trim(), style]),
       [
@@ -367,7 +371,7 @@ describe("MermaidRenderer", () => {
     const outcome = await draw("classDiagram\n  A <|-- B", "classDiagram\n  A <|-- B\n  class A {\n    +int x\n  }");
     assert.equal(outcome.status, "ready");
     if (outcome.status !== "ready") return;
-    const svg = svgOf(outcome.uri);
+    const svg = outcome.svg;
     const box = /id="[^"]*-classId-A-\d+"[^>]*translate\([-\d.]+, ?([-\d.]+)\)"[^>]*>(?:<g[^>]*>)?<path d="M[-\d.]+ (-[\d.]+)/.exec(svg);
     const start = /<path d="M[-\d.]+,([-\d.]+)[^"]*" id="[^"]*-id_A_B_1"/.exec(svg);
     const hollowTriangleReach = 8;
@@ -384,18 +388,11 @@ describe("MermaidRenderer", () => {
     );
     assert.equal(outcome.status, "ready");
     if (outcome.status !== "ready") return;
-    const svg = svgOf(outcome.uri);
+    const svg = outcome.svg;
     assert.match(nodeStyles(svg, "B") ?? "", /stroke:#ffaa00/);
     const labelOf = (n: number) => new RegExp(`id="[^"]*-interface${n}"(?:(?!</g>)[^])*?<text([^>]*)>`).exec(svg)?.[1];
     assert.match(labelOf(1) ?? "", /fill:#00ff00/);
     assert.equal(labelOf(0)?.includes("fill:#"), false);
-  });
-
-  test("rasterizes for clients that can't show SVG", async () => {
-    const outcome = await draw("flowchart LR\n  A --> B", "flowchart LR\n  A --> C", "png");
-    assert.equal(outcome.status, "ready");
-    if (outcome.status !== "ready") return;
-    assert.ok(outcome.uri.startsWith("data:image/png;base64,iVBORw0KGgo"));
   });
 
   test("explains diagrams it doesn't draw", async () => {
@@ -442,37 +439,27 @@ describe("MermaidRenderer", () => {
 
   for (const [kind, source] of Object.entries(DIAGRAMS)) {
     test(`draws a ${kind} diagram as written`, async () => {
-      const outcome = await renderer.draw({ kind: "draw", source, format: "svg", palette });
+      const outcome = await drawAsWritten(source);
       assert.equal(outcome.status, "ready", outcome.status === "unavailable" ? outcome.reason : "");
     });
   }
 
   test("nodes drawn as written cast no shadow", async () => {
     const source = "flowchart TD\n  A((Charting)) --> B{{Review}}\n  B --> C[Plea]\n  C -.->|again| A";
-    const outcome = await renderer.draw({ kind: "draw", source, format: "svg", palette });
+    const outcome = await drawAsWritten(source);
     assert.equal(outcome.status, "ready");
     if (outcome.status !== "ready") return;
-    assert.doesNotMatch(svgOf(outcome.uri), /filter:\s*drop-shadow/);
+    assert.doesNotMatch(outcome.svg, /filter:\s*drop-shadow/);
   });
 
   test("says why a diagram as written doesn't draw", async () => {
-    const outcome = await renderer.draw({ kind: "draw", source: "flowchart LR\n  A -->", format: "svg", palette });
+    const outcome = await drawAsWritten("flowchart LR\n  A -->");
     assert.equal(outcome.status === "unavailable" && outcome.reason.split(":")[0], "The diagram doesn't parse");
   });
 });
 
-describe("MermaidRenderer's worker", () => {
-  const ready = { status: "ready", uri: "data:,", width: 1, height: 1, truncated: false };
-  const fakeWorker = `
-    const { parentPort } = require("node:worker_threads");
-    let hung = false;
-    parentPort.on("message", (request) => {
-      if (request.before === "crash") throw new Error("boom");
-      hung ||= request.before === "hang";
-      if (hung) return;
-      parentPort.postMessage({ id: request.id, outcome: ${JSON.stringify(ready)} });
-    });
-  `;
+describe("MermaidRenderer", () => {
+  const ready = { status: "ready", uri: "data:,", width: 1, height: 1, truncated: false } as const;
   const palette: MermaidPalette = {
     dark: true,
     background: "#000000",
@@ -484,33 +471,87 @@ describe("MermaidRenderer's worker", () => {
     removed: "#ff0000",
     changed: "#ffaa00",
   };
-  const request = (before: string) => ({ kind: "diff" as const, before, after: "", format: "svg" as const, palette, distance: 1 });
+  const job = (before: string) => ({ kind: "diff" as const, before, after: "", palette, distance: 1 });
+  const page = () => {
+    const sent: (MermaidRequest & { kind: "diff" })[] = [];
+    return {
+      sent,
+      send: (request: MermaidRequest) => {
+        if (request.kind === "diff") sent.push(request);
+      },
+    };
+  };
 
-  test("reports a crash, then starts a new worker for the next diagram", async () => {
-    const renderer = new MermaidRenderer(fakeWorker);
-    try {
-      assert.deepEqual(await renderer.draw(request("crash")), {
-        status: "unavailable",
-        reason: "The diagram renderer crashed: boom",
-      });
-      assert.deepEqual(await renderer.draw(request("fine")), ready);
-    } finally {
-      renderer.dispose();
-    }
+  test("asks for its frame at the first diagram, holding diagrams until the page is ready", async () => {
+    const renderer = new MermaidRenderer();
+    assert.equal(renderer.snapshot().wanted, false);
+    const first = renderer.draw(job("a"), "png");
+    const second = renderer.draw(job("b"), "png");
+    assert.equal(renderer.snapshot().wanted, true);
+
+    const { sent, send } = page();
+    renderer.receive({ type: "ready" }, send);
+    assert.deepEqual(
+      sent.map(({ before, format }) => [before, format]),
+      [
+        ["a", "png"],
+        ["b", "png"],
+      ],
+    );
+    renderer.receive({ type: "outcome", id: sent[1].id, outcome: { status: "unavailable", reason: "no" } }, send);
+    renderer.receive({ type: "outcome", id: sent[0].id, outcome: ready }, send);
+    assert.deepEqual(await Promise.all([first, second]), [ready, { status: "unavailable", reason: "no" }]);
+
+    const third = renderer.draw(job("c"), "svg");
+    assert.equal(sent.at(-1)?.before, "c");
+    renderer.fail("done");
+    await assert.rejects(third, /done/);
   });
 
-  test("gives up on a worker that stops answering, failing every diagram waiting on it", async () => {
-    const renderer = new MermaidRenderer(fakeWorker, 100);
-    try {
-      const stuck = "The diagram took too long to draw.";
-      const outcomes = await Promise.all([renderer.draw(request("hang")), renderer.draw(request("fine"))]);
-      assert.deepEqual(outcomes, [
-        { status: "unavailable", reason: stuck },
-        { status: "unavailable", reason: stuck },
-      ]);
-      assert.deepEqual(await renderer.draw(request("fine")), ready);
-    } finally {
-      renderer.dispose();
-    }
+  test("keeps only a few diagrams posted to the page at once, and retries one the page failed to draw", async () => {
+    const renderer = new MermaidRenderer();
+    const { sent, send } = page();
+    renderer.receive({ type: "ready" }, send);
+    const drawings = ["a", "b", "c", "d", "e", "f"].map((before) => renderer.draw(job(before), "svg"));
+    assert.deepEqual(
+      sent.map(({ before }) => before),
+      ["a", "b", "c", "d"],
+    );
+
+    renderer.receive({ type: "failed", id: sent[0].id, reason: "decode failed" }, send);
+    await assert.rejects(drawings[0], /decode failed/);
+    assert.equal(sent.at(-1)?.before, "e");
+    renderer.fail("done");
+    await Promise.allSettled(drawings);
+  });
+
+  test("answers a diagram too large to draw without loading the page", async () => {
+    const renderer = new MermaidRenderer();
+    const outcome = await renderer.draw(job("x".repeat(200_001)), "svg");
+    assert.equal(outcome.status, "unavailable");
+    assert.equal(renderer.snapshot().wanted, false);
+  });
+
+  test("gives up on a page that stops answering, failing every diagram waiting, and loads a new page for the next", async () => {
+    const renderer = new MermaidRenderer({ draw: 100, load: 100 });
+    const { send } = page();
+    renderer.receive({ type: "ready" }, send);
+    const stuck = "The diagram took too long to draw.";
+
+    const outcomes = await Promise.allSettled([renderer.draw(job("a"), "svg"), renderer.draw(job("b"), "svg")]);
+
+    assert.deepEqual(
+      outcomes.map((outcome) => outcome.status === "rejected" && messageOf(outcome.reason)),
+      [stuck, stuck],
+    );
+    assert.deepEqual(renderer.snapshot(), { wanted: false, attempt: 1 });
+    const next = page();
+    const third = renderer.draw(job("c"), "svg");
+    assert.deepEqual(renderer.snapshot(), { wanted: true, attempt: 1 });
+    assert.equal(next.sent.length, 0);
+    renderer.receive({ type: "ready" }, next.send);
+    assert.equal(next.sent[0]?.before, "c");
+    renderer.fail("done");
+    await assert.rejects(third, /done/);
   });
 });

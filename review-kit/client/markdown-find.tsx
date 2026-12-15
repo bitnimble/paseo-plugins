@@ -1,9 +1,9 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { type TextInput as NativeTextInput, Pressable, StyleSheet, Text, View } from "react-native";
+import { fontSizes } from "./font-sizes";
 import { tint } from "./palette";
-import { findShortcuts } from "./web";
 
 export interface FindState {
   readonly open: boolean;
@@ -53,11 +53,6 @@ export class MarkdownFind {
 
 export function useFindState(find: MarkdownFind | null): FindState {
   return useSyncExternalStore(find?.subscribe ?? subscribeNever, find?.snapshot ?? closed);
-}
-
-/** Ctrl+F, or Cmd+F on a Mac, opens `find` while `root` is the panel last pressed or focused in; web only. */
-export function useFindShortcut(root: RefObject<unknown>, find: MarkdownFind): void {
-  useEffect(() => findShortcuts.register(() => root.current, find.open), [root, find]);
 }
 
 export function FindBar({ theme, find }: { theme: PluginTheme; find: MarkdownFind }) {
@@ -115,6 +110,7 @@ function closed(): FindState {
 
 function createStyles(theme: PluginTheme) {
   const { colors } = theme;
+  const sizes = fontSizes(theme);
   return StyleSheet.create({
     bar: {
       position: "absolute",
@@ -141,8 +137,8 @@ function createStyles(theme: PluginTheme) {
       borderColor: colors.border,
       backgroundColor: colors.surface0,
     },
-    input: { width: 180, minWidth: 0, paddingVertical: 4, fontSize: 13, color: colors.foreground },
-    status: { fontSize: 12, color: colors.foregroundMuted },
+    input: { width: 180, minWidth: 0, paddingVertical: 4, fontSize: sizes.base, color: colors.foreground },
+    status: { fontSize: sizes.sm, color: colors.foregroundMuted },
     button: { width: 26, height: 26, alignItems: "center", justifyContent: "center", borderRadius: 6 },
   });
 }

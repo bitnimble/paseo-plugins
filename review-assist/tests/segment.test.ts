@@ -9,6 +9,7 @@ import {
   ModelFallback,
   PROMPT_BUDGET_CHARS,
   PROPOSAL_JSON_SCHEMA,
+  GenerationCanceled,
   SegmentError,
   diffChunks,
   mergeSections,
@@ -155,6 +156,7 @@ test("a diff over budget runs one agent per part, then merges and orders their s
           create: async ({ prompt }: { prompt: string }) => ({
             id: `agent-${prompts.push(prompt)}`,
             waitForFinish: async () => ({ status: "idle", lastMessage: JSON.stringify(answerFor(prompt)), error: null }),
+            timeline: QUIET_TIMELINE,
             archive: async () => {
               archived++;
               return {};
@@ -175,6 +177,7 @@ test("a diff over budget runs one agent per part, then merges and orders their s
     sectionLines: 250,
     sectionOrder: "topDown",
     budget: perFile * 2,
+    cancel: new AbortController(),
     onAgent: (id) => agents.push(id),
   });
 
@@ -212,6 +215,7 @@ test("a failed part leaves its lines unplaced, and only all parts failing fails 
             create: async ({ prompt }: { prompt: string }) => ({
               id: prompt.includes("<sections>") ? "merge" : (/^FILE (f\d)/m.exec(prompt)?.[1] ?? "?"),
               waitForFinish: async () => ({ status: "idle", lastMessage: answer(prompt), error: null }),
+              timeline: QUIET_TIMELINE,
               archive: async () => ({}),
             }),
           },
@@ -234,6 +238,7 @@ test("a failed part leaves its lines unplaced, and only all parts failing fails 
       sectionLines: 500,
       sectionOrder: "bottomUp",
       budget: perFile,
+      cancel: new AbortController(),
       onAgent: () => {},
     });
 
@@ -269,6 +274,7 @@ test("a diff of only generated files asks no agent", async () => {
     diff: parseDiff(lockOnly),
     sectionLines: 500,
     sectionOrder: "bottomUp",
+    cancel: new AbortController(),
     onAgent: () => {},
   });
   assert.deepEqual(proposal, { sections: [] });
@@ -381,6 +387,121 @@ const asking = (...ids: string[]): Finish => ({
   final: { pendingPermissions: ids.map((id) => ({ id })) },
 });
 
+const subscription = () => Object.assign(() => undefined, { ready: Promise.resolve() });
+const QUIET_TIMELINE = { subscribe: subscription };
+
+type Stopper = (stop: () => void) => Promise<Finish>;
+
+/** Agents whose `finish` may fire a `turn_canceled` event, as a reader stopping the agent does. */
+function stoppablePaseo(finish: Stopper) {
+  const created: string[] = [];
+  const archived: string[] = [];
+  const paseo = {
+    workspaces: {
+      ref: () => ({
+        agents: {
+          create: async ({ config }: { config: { provider: string } }) => {
+            const id = `${config.provider}#${created.push(config.provider)}`;
+            let onEvent = (_update: { event: { type: string } }): void => undefined;
+            return {
+              id,
+              timeline: {
+                subscribe: (handler: typeof onEvent) => {
+                  onEvent = handler;
+                  return subscription();
+                },
+                refetch: async () => ({ entries: [] }),
+              },
+              waitForFinish: () => finish(() => onEvent({ event: { type: "turn_canceled" } })),
+              archive: async () => {
+                archived.push(id);
+                return {};
+              },
+            };
+          },
+        },
+      }),
+    },
+  } as unknown as PluginHandlerContext["paseo"];
+  return { paseo, created, archived };
+}
+
+const proposeCancelable = (paseo: PluginHandlerContext["paseo"], cancel: AbortController) =>
+  proposeSections(paseo, {
+    workspaceId: "w",
+    models: new ModelFallback(["main", "backup"]),
+    diff: parseDiff(THREE_FILES),
+    sectionLines: 500,
+    sectionOrder: "bottomUp",
+    cancel,
+    onAgent: () => {},
+  });
+
+test("a reader stopping an agent cancels the whole run, archiving its agents without trying the backup", async () => {
+  const stops: [string, Stopper][] = [
+    [
+      "before it finishes",
+      async (stop) => {
+        stop();
+        return idle(null);
+      },
+    ],
+    [
+      "with its event trailing a partial answer",
+      async (stop) => {
+        setTimeout(stop, 20);
+        return idle("Looking at the first fi");
+      },
+    ],
+  ];
+  for (const [name, finish] of stops) {
+    const { paseo, created, archived } = stoppablePaseo(finish);
+    const cancel = new AbortController();
+
+    await assert.rejects(proposeCancelable(paseo, cancel), GenerationCanceled, name);
+
+    assert.ok(cancel.signal.aborted, name);
+    assert.deepEqual(created, ["main"], name);
+    assert.deepEqual(archived, ["main#1"], name);
+  }
+});
+
+test("a turn canceled by a message sent to the agent lets it carry on to its answer", async () => {
+  const { paseo, created } = stoppablePaseo(async (stop) => {
+    stop();
+    return idle(USABLE);
+  });
+  const cancel = new AbortController();
+
+  const { sections } = await proposeCancelable(paseo, cancel);
+
+  assert.deepEqual(
+    sections.map(({ title }) => title),
+    ["Done"],
+  );
+
+  assert.ok(!cancel.signal.aborted);
+  assert.deepEqual(created, ["main"]);
+});
+
+test("a canceled run starts no agent", async () => {
+  const paseo = { workspaces: { ref: () => assert.fail("asked an agent") } } as unknown as PluginHandlerContext["paseo"];
+  const cancel = new AbortController();
+  cancel.abort();
+  await assert.rejects(
+    proposeSections(paseo, {
+      workspaceId: "w",
+      models: new ModelFallback(["m"]),
+      diff: parseDiff(THREE_FILES),
+      sectionLines: 500,
+      sectionOrder: "bottomUp",
+      cancel,
+      onAgent: () => {},
+    }),
+    GenerationCanceled,
+  );
+});
+
 /**
  * Agents named `<model>#<n>`; `finish` decides how each model's agents end, as one result or a
  * sequence whose last repeats, and throwing rejects the create.
@@ -406,6 +527,7 @@ function fallbackPaseo(finish: (model: string, prompt: string) => Finish | Finis
               respondToPermission: async (reply: PermissionReply) => {
                 replies.push(reply);
               },
+              timeline: QUIET_TIMELINE,
               archive: async () => {
                 archived.push(id);
                 return {};
@@ -434,6 +556,7 @@ const proposeWithBackup = (paseo: PluginHandlerContext["paseo"], models = new Mo
     diff: parseDiff(THREE_FILES),
     sectionLines: 500,
     sectionOrder: "bottomUp",
+    cancel: new AbortController(),
     onAgent: () => {},
   });
 
@@ -477,6 +600,7 @@ test("an answer followed by more talk, such as a Stop hook's reply, is still fou
                   assistant("Not mine to fix."),
                 ],
               }),
+              subscribe: QUIET_TIMELINE.subscribe,
             },
             archive: async () => ({}),
           }),
@@ -549,6 +673,7 @@ test("losing track of a running agent stops the run, so no backup runs alongside
               waitForFinish: async () => {
                 throw new Error("connection closed");
               },
+              timeline: QUIET_TIMELINE,
             };
           },
         },
@@ -638,6 +763,7 @@ test("a dead first model is dropped: parts already running retry on the backup, 
     sectionLines: 500,
     sectionOrder: "bottomUp",
     budget: perFile,
+    cancel: new AbortController(),
     onAgent: () => {},
   });
 

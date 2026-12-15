@@ -3,8 +3,9 @@ import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { beforeEach, expect, jest, test } from "@jest/globals";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Image, Modal, StyleSheet } from "react-native";
+import { Image, Modal, type StyleProp, StyleSheet, type TextStyle } from "react-native";
 import { ZoomableImage } from "../kit/client/zoomable-image";
+import type { MermaidRequest } from "../kit/mermaid/messages";
 import {
   type DraftComment,
   HIGHLIGHT_STYLES,
@@ -25,7 +26,8 @@ const mockReads: string[] = [];
 const mockOpened: string[] = [];
 const mockImages: string[] = [];
 const mockWebImages = { current: true };
-const mockFindShortcut: { current: () => void } = { current: () => undefined };
+const mockActions = new Map<string, () => void>();
+const mockFrameRequests: { html: string; request: MermaidRequest }[] = [];
 const mockMouse = { current: false };
 const mockSelection: { current: string | null } = { current: null };
 const mockEntries: { current: MarkdownEntry[] | null } = { current: null };
@@ -46,7 +48,7 @@ const mockHandlers: Record<string, (input: never) => Promise<unknown>> = {
     if (path.endsWith("missing.png")) throw new Error("No such file");
     return { uri: "data:image/png;base64,AQID" };
   },
-  "review.mermaid.draw": async () => ({ status: "ready", uri: "data:image/png;base64,", width: 40, height: 20, truncated: false }),
+  "review.mermaid.page": async () => ({ text: "drawMermaid()", total: "drawMermaid()".length }),
   "review.state-change": async ({ change }: { change: StateChange }) => {
     mockChanges.push(change);
     mockState.current = applyStateChange(mockState.current, change);
@@ -64,10 +66,34 @@ jest.mock("@getpaseo/plugin/client", () => ({
   usePaseo: () => ({}),
   useSettings: () => ({ status: "ready", values: { webImages: mockWebImages.current }, revision: "" }),
   openExternalUrl: (url: string) => mockOpened.push(url),
+  useWorkspace: () => "host",
+  useAgents: () => [],
+  useAgent: () => null,
+  useActionScope: (name: string, options?: { active?: boolean }) => (options?.active === false ? null : { name }),
+  useActionHandler: (action: string, handler: () => void, options?: { enabled?: boolean; scope?: unknown }) => {
+    if (options?.enabled === false || options?.scope === null) mockActions.delete(action);
+    else mockActions.set(action, handler);
+  },
 }));
 jest.mock("@getpaseo/plugin/client/ui", () => {
   const { ScrollView, Text, TextInput, View } = jest.requireActual<typeof import("react-native")>("react-native");
+  const { forwardRef, useEffect, useImperativeHandle } = jest.requireActual<typeof import("react")>("react");
+  const HtmlFrame = forwardRef(function HtmlFrame(
+    { html, onMessage }: { html: string; onMessage(message: unknown): void },
+    ref,
+  ) {
+    useImperativeHandle(ref, () => ({
+      postMessage: (request: MermaidRequest) => {
+        mockFrameRequests.push({ html, request });
+        const outcome = { status: "ready", uri: "data:image/png;base64,", width: 40, height: 20, truncated: false };
+        setTimeout(() => onMessage({ type: "outcome", id: request.id, outcome }));
+      },
+    }));
+    useEffect(() => onMessage({ type: "ready" }), []);
+    return null;
+  });
   return {
+    HtmlFrame,
     Icon: () => null,
     Loading: () => <Text>Loading</Text>,
     Modal: Object.assign(() => null, { Content: View }),
@@ -84,12 +110,6 @@ jest.mock("../kit/client/web", () => ({
   selectedTextIn: () => mockSelection.current,
   HOVER_LINK: { reviewlink: "" },
   installLinkStyle: () => undefined,
-  findShortcuts: {
-    register: (_root: unknown, open: () => void) => {
-      mockFindShortcut.current = open;
-      return () => undefined;
-    },
-  },
 }));
 
 const ENTRIES: MarkdownEntry[] = [
@@ -146,13 +166,23 @@ beforeEach(() => {
   mockMouse.current = false;
   mockSelection.current = null;
   mockEntries.current = null;
+  mockActions.clear();
+  mockFrameRequests.length = 0;
 });
+
+/** Runs `action` as its keybinding would; false when nothing takes it. */
+function runAction(action: string): boolean {
+  const handler = mockActions.get(action);
+  if (handler == null) return false;
+  act(handler);
+  return true;
+}
 
 let queryClient = new QueryClient();
 
-function renderPanel(): void {
+function renderPanel(panelTheme: PluginTheme = theme): void {
   const file = { path: "/repo/docs/plan.md", name: "plan.md" };
-  const props = { file, theme, workspaceId: "w" } as unknown as PluginFilePanelProps;
+  const props = { file, theme: panelTheme, workspaceId: "w" } as unknown as PluginFilePanelProps;
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   render(
     <QueryClientProvider client={queryClient}>
@@ -168,6 +198,12 @@ test("code blocks are colored by their language, and mermaid blocks drawn as dia
   const [frame] = diagram.findAll((node: typeof diagram) => typeof node.props.onLayout === "function");
   fireEvent(frame, "layout", { nativeEvent: { layout: { width: 400, height: 300 } } });
   expect(screen.getByLabelText("Diagram")).toBeTruthy();
+  expect(mockFrameRequests).toEqual([
+    {
+      html: expect.stringContaining("<script>drawMermaid()</script>"),
+      request: expect.objectContaining({ kind: "draw", source: "graph TD", format: "png" }),
+    },
+  ]);
   expect(StyleSheet.flatten(screen.getByText("const").props.style)?.color).toEqual(expect.any(String));
   expect(StyleSheet.flatten(screen.getByText(" a = 1;").props.style)?.color).toBeUndefined();
 });
@@ -429,6 +465,50 @@ test("tapping a block lists its links; a markdown one opens in place, Back retra
   expect(screen.getByText("Ship it.")).toBeTruthy();
 });
 
+test("Back and Forward step through the documents followed, by button or key, and following a link drops what's ahead", async () => {
+  renderPanel();
+  const follow = async () => {
+    fireEvent.press(await screen.findByText("Ship it."));
+    fireEvent.press(screen.getByLabelText("Next"));
+  };
+  await screen.findByText("Ship it.");
+  expect(runAction("back")).toBe(false);
+  expect(runAction("forward")).toBe(false);
+
+  await follow();
+  await follow();
+  await waitFor(() => expect(mockReads).toEqual(["/repo/next.md", "/next.md"]));
+
+  expect(runAction("back")).toBe(true);
+  expect(runAction("back")).toBe(true);
+  await waitFor(() => expect(screen.queryByLabelText("Back")).toBeNull());
+  expect(runAction("back")).toBe(false);
+
+  fireEvent.press(screen.getByLabelText("Forward"));
+  await screen.findByLabelText("Back");
+  expect(screen.getByLabelText("Forward")).toBeTruthy();
+
+  await follow();
+  await waitFor(() => expect(screen.queryByLabelText("Forward")).toBeNull());
+  expect(runAction("forward")).toBe(false);
+});
+
+test("Back and Forward keys stay off while a comment or find is being typed", async () => {
+  renderPanel();
+  fireEvent.press(await screen.findByText("Ship it."));
+  fireEvent.press(screen.getByLabelText("Next"));
+  await screen.findByLabelText("Back");
+
+  runAction("find");
+  expect(runAction("back")).toBe(false);
+  fireEvent(screen.getByLabelText("Find in document"), "keyPress", { nativeEvent: { key: "Escape" } });
+  fireEvent.press(screen.getByText("const"));
+  expect(screen.getByLabelText("Comment on line 6")).toBeTruthy();
+  expect(runAction("back")).toBe(false);
+  fireEvent.press(screen.getByText("Cancel"));
+  expect(runAction("back")).toBe(true);
+});
+
 test("a heading folds its section away, leaving the section's comments showing", async () => {
   mockState.current = { viewed: [], comments: [saved(6, "On the const.")] };
   renderPanel();
@@ -565,7 +645,7 @@ test("with web images off, a web image loads only once tapped, and a local one a
   getSize.mockRestore();
 });
 
-test("the find shortcut opens a bar that marks every match, steps through them, and clears them on close", async () => {
+test("the find action opens a bar that marks every match, steps through them, and clears them on close", async () => {
   mockEntries.current = [
     entry({ kind: "text", runs: [run("Ship it, "), { ...run("ship"), strong: true }, run(" fast.")] }, 0),
     entry({ kind: "code", language: null, lines: [{ text: "ship()", change: null, tokens: null, line: 2 }] }, 2),
@@ -573,7 +653,7 @@ test("the find shortcut opens a bar that marks every match, steps through them, 
   renderPanel();
   await screen.findByText("ship");
 
-  act(() => mockFindShortcut.current());
+  runAction("find");
   fireEvent.changeText(screen.getByLabelText("Find in document"), "SHIP");
 
   expect(screen.getByText("1 of 3")).toBeTruthy();
@@ -620,7 +700,7 @@ test("the current match opens the folds hiding it, which close again once find m
   fireEvent.press(await screen.findByLabelText("Collapse section Plan"));
   expect(screen.queryByText("Needle")).toBeNull();
 
-  act(() => mockFindShortcut.current());
+  runAction("find");
   fireEvent.changeText(screen.getByLabelText("Find in document"), "needle");
 
   expect(screen.getByText("Needle")).toBeTruthy();
@@ -642,7 +722,7 @@ test("matches mark the text they're in, even after characters whose lowercase is
   renderPanel();
   await screen.findByText("İstanbul ships.");
 
-  act(() => mockFindShortcut.current());
+  runAction("find");
   fireEvent.changeText(screen.getByLabelText("Find in document"), "SHIP");
 
   expect(screen.getByText("ship")).toBeTruthy();
@@ -665,8 +745,21 @@ test("inline code is set smaller than the text around it, as Paseo sets it", asy
   ];
   renderPanel();
 
-  expect(StyleSheet.flatten((await screen.findByText("ship()")).props.style).fontSize).toBe(11);
+  expect(StyleSheet.flatten((await screen.findByText("ship()")).props.style).fontSize).toBe(12);
   expect(StyleSheet.flatten(screen.getByText("title()").props.style).fontSize).toBe(19);
+});
+
+test("text follows the sizes set in Paseo's appearance settings", async () => {
+  mockEntries.current = [
+    entry({ kind: "heading", depth: 1, runs: [{ ...run("title()"), code: true }] }, 0),
+    entry({ kind: "text", runs: [run("Call "), { ...run("ship()"), code: true }] }, 2),
+  ];
+  const sizes = { sm: 14, base: 16, lg: 18, xl: 20, "2xl": 22, "3xl": 24, "4xl": 28, content: 20, code: 16 };
+  renderPanel({ ...theme, fontSize: sizes });
+
+  const size = (node: { props: { style: StyleProp<TextStyle> } }) => StyleSheet.flatten(node.props.style)?.fontSize;
+  expect(size(await screen.findByText("title()"))).toBe(26);
+  expect(size(screen.getByText("ship()"))).toBe(16);
 });
 
 function entry(block: MarkdownEntry["block"], line: number): MarkdownEntry {

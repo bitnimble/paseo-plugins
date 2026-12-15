@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { type AgentRef, useAgent, useAgents, useWorkspace } from "@getpaseo/plugin/client";
 import {
   Modal,
   SettingsCard,
@@ -8,13 +8,13 @@ import {
   TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { isEdit } from "../shared/comments";
 import { type AgentForm, type AgentPicks, type ProviderChoice, agentForm } from "../shared/models";
-import { type AgentChoice, type DraftComment, type Reviewer, agentsRpc } from "../shared/protocol";
+import type { DraftComment, Reviewer } from "../shared/protocol";
 import { Button, FieldTrigger, ToolbarTrigger } from "./controls";
+import { textSize } from "./font-sizes";
 import { MenuItem } from "./menu";
 import { BrowserBack, ModelOptions } from "./model-menu";
 import { useProviders } from "./use-providers";
@@ -22,7 +22,7 @@ import type { SubmitComments } from "./use-review-state";
 
 const DEFAULT_PICKS: AgentPicks = { model: null, mode: null, thinking: null };
 
-type Target = { readonly kind: "agent"; readonly id: string } | { readonly kind: "new" };
+type Target = { readonly kind: "agent"; readonly id: string; readonly auto?: boolean } | { readonly kind: "new" };
 
 export function SendComments({
   theme,
@@ -36,18 +36,16 @@ export function SendComments({
   submit: SubmitComments;
 }) {
   const toast = useToast();
-  const listAgents = useRpc(agentsRpc);
   const [open, setOpen] = useState(false);
-  const agents = useQuery({
-    queryKey: ["review-agents", workspaceId],
-    queryFn: () => listAgents({ workspaceId }),
-    enabled: open,
+  // Null until the host's state arrives, when no agents doesn't yet mean there are none.
+  const hostId = useWorkspace(workspaceId, (workspace) => workspace.hostId);
+  const choices = useAgents({
+    hosts: hostId == null ? [] : [hostId],
+    where: (agent) => agent.workspaceId === workspaceId && !agent.background && agent.labels["review-assist"] == null,
+    orderBy: ["lastActivityAt", "desc"],
   });
-  const choices = agents.data?.agents ?? [];
-  // A cached empty list may predate an agent started since; trusting it would start a second one.
-  const findingAgents = agents.isPending || (agents.isFetching && choices.length === 0);
   const [picked, setPicked] = useState<Target | null>(null);
-  const startsAgent = !findingAgents && (choices.length === 0 || picked?.kind === "new");
+  const startsAgent = (hostId != null && choices.length === 0) || picked?.kind === "new";
   const providers = useProviders(open && startsAgent);
   const [picks, setPicks] = useState(DEFAULT_PICKS);
   const [message, setMessage] = useState("");
@@ -56,12 +54,12 @@ export function SendComments({
   const summary = `${count} ${count === 1 ? "comment" : "comments"}`;
   const edits = comments.filter(isEdit).length;
   const onlyEdits = edits === count;
-  const chosen = startsAgent
-    ? null
+  const chosen =
+    startsAgent || hostId == null
+      ? null
     : (choices.find(({ id }) => picked?.kind === "agent" && id === picked.id) ?? choices[0] ?? null);
   const form = agentForm(providers.data?.entries ?? [], picks);
   const reviewer = pickReviewer(chosen, startsAgent ? form : null, workspaceId);
-  const muted = mutedText(theme);
 
   const send = async (to: Reviewer | null, done: string): Promise<void> => {
     setSending(true);
@@ -92,12 +90,23 @@ export function SendComments({
 
   return (
     <>
-      <ToolbarTrigger theme={theme} label={summary} icon="MessageSquare" onPress={() => setOpen(true)} />
+      <ToolbarTrigger
+        theme={theme}
+        label={summary}
+        icon="MessageSquare"
+        onPress={() => {
+          // The list reorders as agents work; without a pick the default would follow it while open.
+          if ((picked == null || (picked.kind === "agent" && picked.auto === true)) && choices[0] != null) {
+            setPicked({ kind: "agent", id: choices[0].id, auto: true });
+          }
+          setOpen(true);
+        }}
+      />
       <Modal title={`Send ${summary}`} open={open} onOpenChange={setOpen}>
         <Modal.Content>
           <View style={{ gap: 2 }}>
-            {findingAgents ? (
-              <Text style={muted}>Finding this workspace's agents…</Text>
+            {hostId == null ? (
+              <Text style={mutedText(theme)}>Loading agents…</Text>
             ) : choices.length === 0 ? (
               <NewAgent
                 theme={theme}
@@ -110,11 +119,10 @@ export function SendComments({
             ) : (
               <>
                 {choices.map((agent) => (
-                  <MenuItem
-                    key={agent.id}
+                  <AgentItem
+                    key={agent.key}
                     theme={theme}
-                    label={agent.title ?? "Untitled agent"}
-                    hint={`${agent.provider} · ${agent.status}`}
+                    agent={agent}
                     checked={agent.id === chosen?.id}
                     onPress={() => setPicked({ kind: "agent", id: agent.id })}
                   />
@@ -135,18 +143,25 @@ export function SendComments({
           <MessageInput theme={theme} initial={message} onChange={setMessage} />
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Button theme={theme} variant="ghost" label="Cancel" onPress={() => setOpen(false)} />
-            <Button
-              theme={theme}
-              variant="default"
-              icon="Send"
-              label={sending ? "Sending…" : startsAgent ? "Start agent and send" : "Send to agent"}
-              disabled={reviewer == null || sending}
-              onPress={() => {
-                if (reviewer == null) return;
-                const to = reviewer.kind === "new" ? "a new agent" : (chosen?.title ?? "the agent");
-                void send(reviewer, `Sent ${summary} to ${to}`);
-              }}
-            />
+            {chosen == null ? (
+              <Button
+                theme={theme}
+                variant="default"
+                icon="Send"
+                label={sending ? "Sending…" : "Start agent and send"}
+                disabled={reviewer == null || sending}
+                onPress={() => {
+                  if (reviewer != null) void send(reviewer, `Sent ${summary} to a new agent`);
+                }}
+              />
+            ) : (
+              <SendToAgent
+                theme={theme}
+                agent={chosen}
+                sending={sending}
+                onSend={(title) => send({ kind: "agent", id: chosen.id }, `Sent ${summary} to ${title ?? "the agent"}`)}
+              />
+            )}
           </View>
         </Modal.Content>
       </Modal>
@@ -185,21 +200,67 @@ export function MessageInput({
         borderWidth: 1,
         borderColor: theme.colors.border,
         color: theme.colors.foreground,
-        fontSize: 14,
-        lineHeight: 20,
+        ...textSize(theme, "base"),
         textAlignVertical: "top",
       }}
     />
   );
 }
 
-function pickReviewer(chosen: AgentChoice | null, newAgent: AgentForm | null, workspaceId: string): Reviewer | null {
+function AgentItem({
+  theme,
+  agent,
+  checked,
+  onPress,
+}: {
+  theme: PluginTheme;
+  agent: AgentRef;
+  checked: boolean;
+  onPress(): void;
+}) {
+  const snapshot = useAgent(agent);
+  return (
+    <MenuItem
+      theme={theme}
+      label={snapshot?.title ?? "Untitled agent"}
+      hint={snapshot == null ? undefined : `${snapshot.provider} · ${snapshot.status}`}
+      checked={checked}
+      onPress={onPress}
+    />
+  );
+}
+
+function SendToAgent({
+  theme,
+  agent,
+  sending,
+  onSend,
+}: {
+  theme: PluginTheme;
+  agent: AgentRef;
+  sending: boolean;
+  onSend(title: string | null): void;
+}) {
+  const title = useAgent(agent, (snapshot) => snapshot.title);
+  return (
+    <Button
+      theme={theme}
+      variant="default"
+      icon="Send"
+      label={sending ? "Sending…" : "Send to agent"}
+      disabled={sending}
+      onPress={() => onSend(title)}
+    />
+  );
+}
+
+function pickReviewer(chosen: AgentRef | null, newAgent: AgentForm | null, workspaceId: string): Reviewer | null {
   if (chosen != null) return { kind: "agent", id: chosen.id };
   if (newAgent?.config == null) return null;
   return { kind: "new", workspaceId, ...newAgent.config };
 }
 
-const mutedText = (theme: PluginTheme) => ({ fontSize: 14, lineHeight: 20, color: theme.colors.foregroundMuted });
+const mutedText = (theme: PluginTheme) => ({ ...textSize(theme, "base"), color: theme.colors.foregroundMuted });
 
 function NewAgent({
   theme,

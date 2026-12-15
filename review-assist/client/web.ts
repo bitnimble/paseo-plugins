@@ -2,7 +2,7 @@ import { Platform } from "react-native";
 import { MONOSPACE } from "../kit/client/palette";
 import { hasMouse } from "../kit/client/web";
 import type { MonacoAsset } from "../shared/protocol";
-import { CODE_FONT_SIZE, CODE_LINE_HEIGHT } from "./diff-styles";
+import type { CodeMetrics } from "./diff-styles";
 import type { CodeEditor, EditorContainer, Monaco } from "./monaco/api";
 
 // This plugin typechecks without the DOM library.
@@ -10,6 +10,7 @@ interface ElementNode {
   id: string;
   title: string;
   textContent: string;
+  readonly style: { fontSize: string; lineHeight: string; height: string; minHeight: string };
   classList: { add(...names: string[]): void };
   appendChild(child: ElementNode): void;
   setAttribute(name: string, value: string): void;
@@ -34,7 +35,10 @@ declare const document: {
   createElement(tagName: "style" | "div"): ElementNode;
   head: { appendChild(element: ScriptElement | ElementNode): void };
   getElementById(id: string): object | null;
-  documentElement: { classList: { toggle(name: string, force: boolean): void } };
+  documentElement: {
+    classList: { toggle(name: string, force: boolean): void };
+    style: { setProperty(name: string, value: string): void };
+  };
 };
 
 declare const window: {
@@ -89,6 +93,7 @@ declare class Worker {
 }
 
 const STICKY_STYLE_ID = "review-assist-sticky";
+const UI_SMALL_TEXT_VAR = "--review-assist-small-text";
 
 const EXTRA_CSS = `
 .review-comment-glyph { cursor: pointer; opacity: 0.8; }
@@ -106,16 +111,19 @@ const EXTRA_CSS = `
 .review-scope-last { border-bottom-width: 1px; }
 .review-resizing, .review-resizing * { user-select: none !important; cursor: col-resize !important; }
 [data-reviewcards] { overflow: clip !important; }
-.monaco-editor .reference-zone-widget .ref-tree { font-family: var(--paseo-ui-font, inherit); font-size: 12px; }
+.monaco-editor .reference-zone-widget .ref-tree { font-family: var(--paseo-ui-font, inherit); font-size: var(${UI_SMALL_TEXT_VAR}, 12px); }
 .monaco-editor .reference-zone-widget .ref-tree .reference { font-family: ${MONOSPACE}; }
-.review-code-lines { font-family: ${MONOSPACE}; font-size: ${CODE_FONT_SIZE}px; line-height: ${CODE_LINE_HEIGHT}px; white-space: pre; tab-size: 4; }
-.review-code-lines > div { min-height: ${CODE_LINE_HEIGHT}px; }
+.review-code-lines { font-family: ${MONOSPACE}; white-space: pre; tab-size: 4; }
 .review-jump-glyph { cursor: pointer; opacity: 0.8; }
 .review-jump-glyph:hover { opacity: 1; }
 .review-jump-margin { z-index: 1; } /* else the margin's overlays cover it */
-.review-jump-margin .review-jump-glyph { opacity: 0; width: 18px; height: ${CODE_LINE_HEIGHT}px; line-height: ${CODE_LINE_HEIGHT}px; text-align: center; }
+.review-jump-margin .review-jump-glyph { opacity: 0; width: 18px; text-align: center; }
 .review-jump-margin:hover .review-jump-glyph, .review-jump-margin .review-jump-glyph:focus-visible { opacity: 1; }
 `;
+
+export function setSmallTextSize(size: number): void {
+  if (Platform.OS === "web") document.documentElement.style.setProperty(UI_SMALL_TEXT_VAR, `${size}px`);
+}
 
 /** Backs the `STICKY` data attribute; idempotent. */
 export function installStickyStyle(): void {
@@ -220,23 +228,28 @@ export function createDetachedNode(): EditorContainer {
 }
 
 /** A block of plain code lines, as Monaco's view zones take. */
-export function codeLinesNode(lines: readonly string[], className: string): EditorContainer {
+export function codeLinesNode(lines: readonly string[], className: string, metrics: CodeMetrics): EditorContainer {
   const node = document.createElement("div");
   node.classList.add("review-code-lines", className);
+  node.style.fontSize = `${metrics.fontSize}px`;
+  node.style.lineHeight = `${metrics.lineHeight}px`;
   for (const line of lines) {
     const row = document.createElement("div");
     row.textContent = line;
+    row.style.minHeight = `${metrics.lineHeight}px`;
     node.appendChild(row);
   }
   return asEditorContainer(node);
 }
 
 /** A removed block's margin, with a jump button shown on hover. */
-export function jumpMarginNode(label: string, onJump: () => void): EditorContainer {
+export function jumpMarginNode(label: string, lineHeight: number, onJump: () => void): EditorContainer {
   const node = document.createElement("div");
   node.classList.add("gutter-delete", "review-jump-margin");
   const button = document.createElement("div");
   button.classList.add("codicon", "codicon-link-external", "review-jump-glyph");
+  button.style.height = `${lineHeight}px`;
+  button.style.lineHeight = `${lineHeight}px`;
   button.title = label;
   button.setAttribute("role", "button");
   button.setAttribute("aria-label", label);

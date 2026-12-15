@@ -28,6 +28,9 @@ const READY_ENTRIES = [
   { provider: "fake", status: "ready", models: [{ id: "model", label: "Model", isDefault: true }] },
 ];
 
+/** An answer that never comes: the agent runs until stopped. */
+const HANGS = "\u0000hangs";
+
 function fakePaseo(
   answer: string | ((model: string) => string),
   waitForReady: () => Promise<{ entries: readonly unknown[] }> = async () => ({ entries: READY_ENTRIES }),
@@ -48,7 +51,11 @@ function fakePaseo(
             const lastMessage = typeof answer === "string" ? answer : answer(options.config.provider);
             return {
               id: "agent-1",
-              waitForFinish: async () => ({ status: "idle", lastMessage, error: null, final: null }),
+              waitForFinish: async () =>
+                lastMessage === HANGS
+                  ? new Promise(() => undefined)
+                  : { status: "idle", lastMessage, error: null, final: null },
+              timeline: { subscribe: () => Object.assign(() => undefined, { ready: Promise.resolve() }) },
               archive,
             };
           },
@@ -99,6 +106,44 @@ test("a generation runs one agent, stores a private guide and archives the agent
   assert.equal(files.length, 1);
   assert.equal(statSync(join(cache, files[0])).mode & 0o777, 0o600);
 });
+
+test("canceling a generation drops its job at once, archives its agent and keeps no guide", async () => {
+  const repo = repoWithChanges();
+  const { paseo, calls } = fakePaseo(HANGS);
+  const store = new GuideStore(scratchDirectory(), async () => ({ model: "", backupModel: "" }));
+
+  store.generate({ ...target(repo), workspaceId: "w" }, paseo);
+  await until(() => calls.prompts.length > 0);
+  store.cancel(target(repo));
+
+  assert.equal(store.job(target(repo)), null);
+  await until(() => calls.archived > 0);
+  assert.deepEqual(await store.read(target(repo)), { job: null, guide: null });
+});
+
+test("a generation started right after a cancel runs to its guide, untouched by the canceled one", async () => {
+  const repo = repoWithChanges();
+  const { paseo, calls } = fakePaseo(() => (calls.prompts.length === 1 ? HANGS : ANSWER));
+  const store = new GuideStore(scratchDirectory(), async () => ({ model: "", backupModel: "" }));
+
+  store.generate({ ...target(repo), workspaceId: "w" }, paseo);
+  await until(() => calls.prompts.length > 0);
+  store.cancel(target(repo));
+  const job = store.generate({ ...target(repo), workspaceId: "w" }, paseo);
+
+  assert.equal(store.job(target(repo)), job);
+  const { job: finished, guide } = await settled(store, repo);
+  assert.equal(finished, null);
+  assert.deepEqual(
+    guide?.sections.map((section) => section.title),
+    ["Rename", "Notes"],
+  );
+});
+
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !done(); i++) await new Promise((tick) => setTimeout(tick, 10));
+  assert.ok(done(), "condition never held");
+}
 
 async function promptWith(settings: Partial<ReviewSettings>): Promise<string> {
   const repo = freshRepo();

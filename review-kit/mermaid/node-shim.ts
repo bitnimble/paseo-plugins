@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SvgElement, config, createHTMLWindow } from "svgdom";
 // The plugin's node_modules, through its kit/ link: svgdom's exports hide these files from bare imports.
-import font from "../../../node_modules/svgdom/fonts/OpenSans-Regular.ttf";
-import { Arc } from "../../../node_modules/svgdom/src/utils/pathUtils.js";
+import font from "../../node_modules/svgdom/fonts/OpenSans-Regular.ttf";
+import { Arc } from "../../node_modules/svgdom/src/utils/pathUtils.js";
 
 export const FONT_FAMILY = "Open Sans";
 export const FONT_SIZE = 16;
@@ -169,5 +169,4 @@ function lineage(node: SvgElement): SvgElement[] {
   return chain;
 }
 
-export { font };
 export const { document } = window;

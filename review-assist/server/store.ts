@@ -7,10 +7,11 @@ import { type GuideJob, type GuideRecord, guideRecordSchema } from "../shared/pr
 import { type ReviewSettings, reviewSettings } from "../shared/settings";
 import { readBlob, readDiff } from "./git";
 import { readPromptContext } from "./prompt-context";
-import { SegmentError, proposeSections, resolveModels } from "./segment";
+import { GenerationCanceled, SegmentError, proposeSections, resolveModels } from "./segment";
 
 export class GuideStore {
   private readonly jobs = new Map<string, GuideJob>();
+  private readonly running = new Map<string, AbortController>();
   private readonly records: JsonSlots<GuideRecord>;
 
   constructor(
@@ -35,21 +36,46 @@ export class GuideStore {
       return current;
     }
     const job: GuideJob = { status: "running", agentId: null, startedAt: new Date().toISOString() };
+    const cancel = new AbortController();
     this.jobs.set(key, job);
-    void this.run(key, target, paseo).then(
-      () => this.jobs.delete(key),
+    this.running.set(key, cancel);
+    const settle = (next: GuideJob | null): void => {
+      // A canceled run settles after the job it ran for is gone, maybe replaced by a new one.
+      if (this.running.get(key) !== cancel) return;
+      this.running.delete(key);
+      if (next == null) this.jobs.delete(key);
+      else this.jobs.set(key, next);
+    };
+    void this.run(key, cancel, target, paseo).then(
+      () => settle(null),
       (error: unknown) =>
-        this.jobs.set(key, {
-          status: "failed",
-          agentId: error instanceof SegmentError ? error.agentId : (this.jobs.get(key)?.agentId ?? null),
-          error: messageOf(error),
-        }),
+        settle(
+          error instanceof GenerationCanceled
+            ? null
+            : {
+                status: "failed",
+                agentId: error instanceof SegmentError ? error.agentId : (this.jobs.get(key)?.agentId ?? null),
+                error: messageOf(error),
+              },
+        ),
     );
     return job;
   }
 
+  cancel(target: Target): void {
+    const key = targetKey(target);
+    this.running.get(key)?.abort();
+    this.running.delete(key);
+    if (this.jobs.get(key)?.status === "running") this.jobs.delete(key);
+  }
+
+  dispose(): void {
+    for (const cancel of this.running.values()) cancel.abort();
+  }
+
   private async run(
     key: string,
+    cancel: AbortController,
     target: Target & { workspaceId: string },
     paseo: PluginHandlerContext["paseo"],
   ): Promise<void> {
@@ -72,9 +98,10 @@ export class GuideStore {
       sectionLines: settings.sectionLines,
       sectionOrder: settings.sectionOrder,
       context,
+      cancel,
       onAgent: (agentId) => {
         const job = this.jobs.get(key);
-        if (job?.status === "running") this.jobs.set(key, { ...job, agentId });
+        if (job?.status === "running" && this.running.get(key) === cancel) this.jobs.set(key, { ...job, agentId });
       },
     });
     const record: GuideRecord = {
@@ -88,6 +115,9 @@ export class GuideStore {
       model: models.current,
       createdAt: new Date().toISOString(),
     };
-    await this.records.update(targetSlot(target), () => record);
+    await this.records.update(targetSlot(target), () => {
+      if (cancel.signal.aborted) throw new GenerationCanceled();
+      return record;
+    });
   }
 }

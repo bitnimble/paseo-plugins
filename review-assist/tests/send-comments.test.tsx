@@ -22,13 +22,50 @@ jest.mock("@getpaseo/plugin/client/ui", () => {
     useToast: () => ({ error: () => undefined, show: () => undefined }),
   };
 });
+interface MockAgent {
+  ref: { kind: "agent"; key: string; hostId: string; id: string };
+  hostId: string;
+  workspaceId: string;
+  title: string;
+  provider: string;
+  status: string;
+  background: boolean;
+  labels: Record<string, string>;
+  lastActivityAt: string;
+}
+type AgentQuery = {
+  hosts: readonly string[];
+  where(agent: MockAgent): boolean;
+  orderBy: readonly [keyof MockAgent, "asc" | "desc"];
+};
+
+const mockAgents: MockAgent[] = [
+  mockAgent("a2", "Fixer", { provider: "codex", status: "running", lastActivityAt: "2026-10-02" }),
+  mockAgent("a1", "Reviewer", { lastActivityAt: "2026-10-20" }),
+  mockAgent("elsewhere", "Elsewhere", { workspaceId: "other" }),
+  mockAgent("helper", "Helper", { background: true }),
+  mockAgent("segmenter", "Segmenter", { labels: { "review-assist": "segment" } }),
+  mockAgent("remote", "Remote", { hostId: "other-host", lastActivityAt: "2026-10-30" }),
+];
+
+function mockAgent(id: string, title: string, extra: Partial<MockAgent> = {}): MockAgent {
+  const hostId = extra.hostId ?? "h";
+  const ref = { kind: "agent" as const, key: `${hostId}:${id}`, hostId, id };
+  return { ref, hostId, workspaceId: "w", title, provider: "claude", status: "idle", background: false, labels: {}, lastActivityAt: "2026-10-01", ...extra };
+}
+
 jest.mock("@getpaseo/plugin/client", () => ({
-  useRpc: () => async () => ({
-    agents: [
-      { id: "a1", title: "Reviewer", provider: "claude", status: "idle", workspaceId: "w" },
-      { id: "a2", title: "Fixer", provider: "codex", status: "running", workspaceId: "w" },
-    ],
-  }),
+  useWorkspace: (id: string, select: (workspace: { hostId: string }) => unknown) => (id === "w" ? select({ hostId: "h" }) : null),
+  useAgents: ({ hosts, where, orderBy: [key, direction] }: AgentQuery) =>
+    mockAgents
+      .filter((agent) => hosts.includes(agent.hostId) && where(agent))
+      .sort((a, b) => String(a[key]).localeCompare(String(b[key])) * (direction === "desc" ? -1 : 1))
+      .map(({ ref }) => ref),
+  useAgent: (ref: { id: string } | string, select?: (agent: MockAgent) => unknown) => {
+    const id = typeof ref === "string" ? ref : ref.id;
+    const agent = mockAgents.find((candidate) => candidate.ref.id === id);
+    return agent == null ? null : (select?.(agent) ?? agent);
+  },
   usePaseo: () => ({
     providers: {
       waitForReady: async () => ({
@@ -43,7 +80,6 @@ jest.mock("@getpaseo/plugin/client", () => ({
     },
   }),
 }));
-jest.mock("../kit/shared/protocol", () => ({ agentsRpc: {} }));
 
 const theme = {
   colors: {
@@ -82,6 +118,10 @@ test("with agents in the workspace, the comments go to one of them or to a new a
 
   fireEvent.press(screen.getByText("1 comment"));
   await screen.findByText("Reviewer");
+  expect(screen.queryByText("Elsewhere")).toBeNull();
+  expect(screen.queryByText("Helper")).toBeNull();
+  expect(screen.queryByText("Segmenter")).toBeNull();
+  expect(screen.getAllByText(/^(Reviewer|Fixer)$/).map((node) => node.props.children)).toEqual(["Reviewer", "Fixer"]);
   fireEvent.press(screen.getByText("Send to agent"));
   await waitFor(() => expect(submit).toHaveBeenCalledWith({ reviewer: { kind: "agent", id: "a1" }, message: "" }));
 
@@ -115,6 +155,21 @@ test("picking an agent after New agent sends to that agent", async () => {
   fireEvent.press(screen.getByText("Send to agent"));
 
   await waitFor(() => expect(submit).toHaveBeenCalledWith({ reviewer: { kind: "agent", id: "a2" }, message: "" }));
+});
+
+test("before the host's agents arrive, sending neither picks an agent nor starts one", async () => {
+  const submit = jest.fn<SubmitComments>(async () => null);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
+      <SendComments theme={theme} workspaceId="loading" comments={[comment()]} submit={submit} />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.press(screen.getByText("1 comment"));
+  expect(await screen.findByText("Loading agents…")).toBeTruthy();
+  fireEvent.press(screen.getByText("Start agent and send"));
+
+  expect(submit).not.toHaveBeenCalled();
 });
 
 function comment(): DraftComment {

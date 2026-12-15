@@ -46,6 +46,8 @@ export const CONTEXT_LINES = 3;
 const NO_NEWLINE_MARKER = "\\ No newline at end of file";
 export const CAPPED_CHANGES = 400;
 export const MORE_CHANGES_STEP = 2000;
+export const SECTION_CHANGE_BUDGET = 2000;
+export const SECTION_CAPPED_CHANGES = 500;
 
 /**
  * The file before and after the block's own changes, given `newText`, the file as the whole diff
@@ -150,6 +152,26 @@ export function hunksOf(
 
 export function shownChangeCount(block: FileBlock, ignoreWhitespace: boolean): number {
   return block.file.hunks.reduce((count, hunk) => count + shownLines(block, hunk, ignoreWhitespace).filter(isChange).length, 0);
+}
+
+/**
+ * A change limit for each of a section's files, given how many changes each shows: over
+ * `SECTION_CHANGE_BUDGET` in all, the largest files above `SECTION_CAPPED_CHANGES` are cut to it
+ * until the section fits or none are left.
+ */
+export function sectionChangeLimits(changes: readonly number[]): number[] {
+  const limits = changes.map(() => Infinity);
+  let total = changes.reduce((sum, count) => sum + count, 0);
+  const largestFirst = changes
+    .map((count, index) => ({ count, index }))
+    .filter(({ count }) => count > SECTION_CAPPED_CHANGES)
+    .sort((a, b) => b.count - a.count);
+  for (const { count, index } of largestFirst) {
+    if (total <= SECTION_CHANGE_BUDGET) break;
+    limits[index] = SECTION_CAPPED_CHANGES;
+    total -= count - SECTION_CAPPED_CHANGES;
+  }
+  return limits;
 }
 
 /** The smallest change limit that keeps every line `wanted` picks in view. */

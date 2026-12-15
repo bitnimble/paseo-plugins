@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { ReviewAttachmentSchema } from "@getpaseo/protocol/messages";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { sendReview, submitReview, workspaceAgents } from "../kit/server/agents";
+import { sendReview, submitReview } from "../kit/server/agents";
 import { ReviewStates } from "../kit/server/review-state";
 import { fullBlocks } from "../kit/shared/blocks";
 import { type CommentTarget, commentLine, commentTarget, suggestible } from "../kit/shared/comments";
@@ -92,20 +92,8 @@ test("comments go to the agent as Paseo's review attachment, steering its turn",
   const removed = commentTarget(block.file, sides.original.lines, 1, 1);
   assert.ok(added != null && removed != null);
   const sent: { id: string; text: string; options: { activeTurnBehavior?: string; attachments?: unknown[] } }[] = [];
-  const agent = (id: string, workspaceId: string, extra: object = {}) => ({
-    agent: { id, workspaceId, title: id, provider: "claude", status: "idle", labels: {}, archivedAt: null, updatedAt: "2026-10-01", lastUserMessageAt: null, ...extra },
-  });
   const paseo = {
     agents: {
-      list: async () => ({
-        entries: [
-          agent("old", "w", { lastUserMessageAt: "2026-10-02" }),
-          agent("recent", "w", { lastUserMessageAt: "2026-10-20" }),
-          agent("elsewhere", "other"),
-          agent("archived", "w", { archivedAt: "2026-10-03" }),
-          agent("segmenter", "w", { labels: { "review-assist": "segment" } }),
-        ],
-      }),
       ref: (id: string) => ({
         send: async (text: string, options: (typeof sent)[number]["options"]) => {
           sent.push({ id, text, options });
@@ -113,11 +101,6 @@ test("comments go to the agent as Paseo's review attachment, steering its turn",
       }),
     },
   } as unknown as PluginHandlerContext["paseo"];
-
-  assert.deepEqual(
-    (await workspaceAgents(paseo, "w")).map(({ id }) => id),
-    ["recent", "old"],
-  );
 
   await sendReview(paseo, {
     directory: "/repo",

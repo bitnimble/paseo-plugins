@@ -1,21 +1,20 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { HtmlFrame, type HtmlFrameHandle } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Text, type TextStyle, View } from "react-native";
+import { MERMAID_MAX_DISTANCE, type MermaidOutcome, type MermaidPalette } from "../mermaid/messages";
 import type { FileBlock } from "../shared/blocks";
 import { messageOf } from "../shared/errors";
 import { hashText } from "../shared/hash";
-import {
-  MERMAID_MAX_DISTANCE,
-  type MermaidOutcome,
-  type MermaidPalette,
-  mermaidDrawRpc,
-  mermaidRpc,
-} from "../shared/protocol";
+import { mermaidPageRpc } from "../shared/protocol";
 import { blockSides } from "../shared/sides";
+import { readChunked } from "./chunks";
 import { IconButton } from "./controls";
+import { fontSizes } from "./font-sizes";
 import type { FileText } from "./file-text";
 import { usePackedRpc } from "./packed";
+import { MermaidRenderer } from "./mermaid-renderer";
 import { hexColor, isDark } from "./palette";
 import { ZoomableImage } from "./zoomable-image";
 
@@ -71,7 +70,7 @@ export function MermaidBody({
               disabled={pending || distance <= 1}
               onPress={() => onDistance(distance - 1)}
             />
-            <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>Context</Text>
+            <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted }}>Context</Text>
             <IconButton
               theme={theme}
               icon="Plus"
@@ -128,6 +127,68 @@ export function MermaidDiagram({
   );
 }
 
+/** Lets the diagrams in `children` draw, in a hidden frame loaded once the first is asked for. */
+export function MermaidFrame({ children }: { children: ReactNode }) {
+  const [renderer] = useState(() => new MermaidRenderer());
+  const { wanted, attempt } = useSyncExternalStore(renderer.subscribe, renderer.snapshot);
+  return (
+    <MermaidRenderers.Provider value={renderer}>
+      {children}
+      {wanted ? <MermaidPage key={attempt} renderer={renderer} /> : null}
+    </MermaidRenderers.Provider>
+  );
+}
+
+const MermaidRenderers = createContext<MermaidRenderer | null>(null);
+
+function MermaidPage({ renderer }: { renderer: MermaidRenderer }) {
+  const readPage = usePackedRpc(mermaidPageRpc);
+  const page = useQuery({
+    queryKey: ["review-mermaid-page"],
+    queryFn: () => readChunked((offset) => readPage({ offset })),
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  const frame = useRef<HtmlFrameHandle>(null);
+  const html = useMemo(
+    () =>
+      page.data == null
+        ? null
+        : // Wide though the frame is hidden: gantt charts and others size themselves to the page.
+          `<!doctype html><html><body style="width:${PAGE_WIDTH}px"><script>${page.data}</script></body></html>`,
+    [page.data],
+  );
+  const loadError = page.error == null ? null : `The diagram renderer didn't load: ${messageOf(page.error)}`;
+  useEffect(() => {
+    if (loadError != null) renderer.fail(loadError);
+  }, [renderer, loadError]);
+  if (html == null) return null;
+  return (
+    <View pointerEvents="none" style={HIDDEN_FRAME}>
+      <HtmlFrame
+        ref={frame}
+        html={html}
+        autoHeight={false}
+        height={1}
+        onMessage={(message) => renderer.receive(message, (request) => frame.current?.postMessage(request))}
+        onError={(error) => {
+          if (error.type === "load") renderer.fail(`The diagram renderer didn't load: ${error.message}`);
+          if (error.type === "message" && error.direction === "outbound") renderer.fail(error.message);
+        }}
+      />
+    </View>
+  );
+}
+
+const PAGE_WIDTH = 1200;
+const HIDDEN_FRAME = { position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden" } as const;
+
+function useMermaidRenderer(): MermaidRenderer {
+  const renderer = useContext(MermaidRenderers);
+  if (renderer == null) throw new Error("Mermaid diagrams draw only inside a MermaidFrame.");
+  return renderer;
+}
+
 function useMermaidDiff(
   before: string | null,
   after: string | null,
@@ -136,12 +197,12 @@ function useMermaidDiff(
   /** Keeps the last picture up while the next loads, for stepping `distance`. */
   keepPrevious: boolean,
 ): { outcome: MermaidOutcome | null; pending: boolean } {
-  const draw = usePackedRpc(mermaidRpc);
+  const renderer = useMermaidRenderer();
   const palette = useMermaidPalette(theme);
   const hashes = useMemo(() => [hashText(before ?? ""), hashText(after ?? "")], [before, after]);
   const query = useQuery({
     queryKey: ["review-mermaid", ...hashes, distance, FORMAT, JSON.stringify(palette)],
-    queryFn: () => draw({ before: before ?? "", after: after ?? "", distance, format: FORMAT, palette }),
+    queryFn: () => renderer.draw({ kind: "diff", before: before ?? "", after: after ?? "", distance, palette }, FORMAT),
     enabled: before != null && after != null,
     staleTime: Infinity,
     placeholderData: keepPrevious ? keepPreviousData : undefined,
@@ -150,12 +211,12 @@ function useMermaidDiff(
 }
 
 function useMermaidDraw(source: string | null, theme: PluginTheme): MermaidOutcome | null {
-  const draw = usePackedRpc(mermaidDrawRpc);
+  const renderer = useMermaidRenderer();
   const palette = useMermaidPalette(theme);
   const hash = useMemo(() => hashText(source ?? ""), [source]);
   const query = useQuery({
     queryKey: ["review-mermaid-draw", hash, FORMAT, JSON.stringify(palette)],
-    queryFn: () => draw({ source: source ?? "", format: FORMAT, palette }),
+    queryFn: () => renderer.draw({ kind: "draw", source: source ?? "", palette }, FORMAT),
     enabled: source != null,
     staleTime: Infinity,
   });

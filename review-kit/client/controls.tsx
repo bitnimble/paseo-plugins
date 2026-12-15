@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { DiffFile } from "../shared/diff";
 import { MORE_CHANGES_STEP } from "../shared/sides";
+import { fontSizes } from "./font-sizes";
 import { changeIcon, compactCount, formatBytes, statusTint, tint } from "./palette";
 
 export function Tabs<Value extends string>({
@@ -30,7 +31,7 @@ export function Tabs<Value extends string>({
             accessibilityState={{ selected }}
             onPress={() => onChange(option.value)}
             style={({ pressed }) => ({
-              height: compact ? 22 : 28,
+              minHeight: compact ? 22 : 28,
               justifyContent: "center",
               paddingHorizontal: compact ? 6 : 8,
               borderRadius: 6,
@@ -39,7 +40,7 @@ export function Tabs<Value extends string>({
           >
             <Text
               style={{
-                fontSize: compact ? 12 : 14,
+                fontSize: fontSizes(theme)[compact ? "sm" : "base"],
                 color: selected ? theme.colors.foreground : theme.colors.foregroundMuted,
               }}
             >
@@ -84,7 +85,7 @@ export function ToolbarTrigger({
       })}
     >
       {icon == null ? null : <Icon name={icon} size={12} color={theme.colors.foregroundMuted} />}
-      <Text style={{ fontSize: 12, color: open === true ? theme.colors.foreground : theme.colors.foregroundMuted }}>
+      <Text style={{ fontSize: fontSizes(theme).sm, color: open === true ? theme.colors.foreground : theme.colors.foregroundMuted }}>
         {label}
       </Text>
       {open == null ? null : <Icon name="ChevronDown" size={12} color={theme.colors.foregroundMuted} />}
@@ -129,7 +130,7 @@ export function FieldTrigger({
         backgroundColor: pressed || open === true ? theme.colors.surface2 : "transparent",
       })}
     >
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 14, color: theme.colors.foreground }}>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: fontSizes(theme).base, color: theme.colors.foreground }}>
         {label}
       </Text>
       <Icon name={chevron} size={14} color={theme.colors.foregroundMuted} />
@@ -190,7 +191,7 @@ export function IconButton({
             backgroundColor: theme.colors.surface1,
           }}
         >
-          <Text numberOfLines={1} style={{ fontSize: 12, color: theme.colors.foreground }}>
+          <Text numberOfLines={1} style={{ fontSize: fontSizes(theme).sm, color: theme.colors.foreground }}>
             {label}
           </Text>
         </View>
@@ -202,8 +203,8 @@ export function IconButton({
 type ButtonVariant = "default" | "outline" | "ghost";
 
 const BUTTON_SIZES = {
-  xs: { minHeight: 28, fontSize: 12, icon: 12 },
-  sm: { minHeight: 32, fontSize: 14, icon: 14 },
+  xs: { minHeight: 28, text: "sm", icon: 12 },
+  sm: { minHeight: 32, text: "base", icon: 14 },
 } as const;
 
 export function Button({
@@ -224,7 +225,8 @@ export function Button({
   onPress(): void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const { minHeight, fontSize, icon: iconSize } = BUTTON_SIZES[size];
+  const { minHeight, text, icon: iconSize } = BUTTON_SIZES[size];
+  const fontSize = fontSizes(theme)[text];
   const { colors } = theme;
   const look = {
     default: { fill: colors.accent, edge: colors.accent, color: colors.accentForeground },
@@ -305,7 +307,7 @@ export function Notice({
       ) : (
         <Icon name={icon.name} size={14} color={icon.color} />
       )}
-      <Text style={{ flex: 1, minWidth: 200, fontSize: 14, color: theme.colors.foreground }}>{children}</Text>
+      <Text style={{ flex: 1, minWidth: 200, fontSize: fontSizes(theme).base, color: theme.colors.foreground }}>{children}</Text>
       {actions}
     </View>
   );
@@ -343,7 +345,7 @@ export function FileLabel({ theme, path, detail }: { theme: PluginTheme; path: s
   const directory = slash < 0 ? "" : path.slice(0, slash);
   const muted = [directory, detail].filter((part) => part != null && part !== "").join(" ");
   return (
-    <Text style={{ flex: 1, fontSize: 14, color: theme.colors.foreground }} numberOfLines={1}>
+    <Text style={{ flex: 1, fontSize: fontSizes(theme).base, color: theme.colors.foreground }} numberOfLines={1}>
       {path.slice(slash + 1)}
       {muted === "" ? null : <Text style={{ color: theme.colors.foregroundMuted }}> {muted}</Text>}
     </Text>
@@ -368,8 +370,8 @@ export function ChangeStats({
         <SizeChange theme={theme} change={file.sizeChange} />
       ) : (
         <View style={{ flexDirection: "row", gap: 4 }}>
-          <Text style={{ fontSize: 12, color: theme.colors.statusSuccess }}>+{compactCount(additions)}</Text>
-          <Text style={{ fontSize: 12, color: theme.colors.statusDanger }}>-{compactCount(deletions)}</Text>
+          <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.statusSuccess }}>+{compactCount(additions)}</Text>
+          <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.statusDanger }}>-{compactCount(deletions)}</Text>
         </View>
       )}
       <Icon name={icon.name} size={14} color={icon.color} />
@@ -383,7 +385,7 @@ function SizeChange({ theme, change }: { theme: PluginTheme; change: number | nu
   const [sign, color] =
     change > 0 ? ["+", colors.statusSuccess] : change < 0 ? ["-", colors.statusDanger] : ["", colors.foregroundMuted];
   return (
-    <Text style={{ fontSize: 12, color }}>
+    <Text style={{ fontSize: fontSizes(theme).sm, color }}>
       {sign}
       {formatBytes(Math.abs(change))}
     </Text>

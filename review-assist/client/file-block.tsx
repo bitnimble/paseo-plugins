@@ -16,7 +16,7 @@ import { MORE_CHANGES_STEP, blockHunks, changesThrough, changesToShow, shownChan
 import type { ViewOptions } from "../shared/settings";
 import { BinaryBody, LfsBody } from "./binary-view";
 import type { LineReveal } from "./diff-list";
-import { type DiffStyles, FILE_HEADER_HEIGHT } from "./diff-styles";
+import type { DiffStyles } from "./diff-styles";
 import { MonacoFileDiff, estimateHeight } from "./monaco-diff";
 import type { CodeSource } from "./monaco/review-monaco";
 import { NativeBody } from "./native-diff";
@@ -80,7 +80,7 @@ export const FileBlockView = memo(function FileBlockView({
 }: FileBlockViewProps) {
   const { file } = block;
   const top = useContext(ContentTop);
-  const [lead, setLead] = useState(FILE_HEADER_HEIGHT);
+  const [lead, setLead] = useState(styles.headerHeight);
   const [height, setHeight] = useState(0);
   const pinned = usePinnedAtTop(top, collapsed ? 0 : height - lead);
   const moved = file.oldPath != null && file.oldPath !== file.path;
@@ -241,7 +241,7 @@ export const FileBlockView = memo(function FileBlockView({
     if (file.binary) return <BinaryBody theme={theme} file={file} source={source} noteStyle={styles.note} />;
     if (file.lfs) return <LfsBody theme={theme} file={file} source={source} noteStyle={styles.note} />;
     if (!monaco || text.status === "failed") return nativeBody;
-    if (matched == null) return <View style={{ height: estimateHeight(block) }} />;
+    if (matched == null) return <View style={{ height: estimateHeight(block, styles.metrics) }} />;
     return (
       <MonacoFileDiff
         block={matched.block}

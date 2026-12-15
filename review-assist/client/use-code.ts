@@ -1,6 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
+import { readChunked } from "../kit/client/chunks";
 import type { FileText } from "../kit/client/file-text";
 import { usePackedRpc } from "../kit/client/packed";
 import type { DiffFile } from "../kit/shared/diff";
@@ -90,15 +91,7 @@ export function useCodeIntelligence(
 
   useEffect(() => {
     reviewMonaco.connect({
-      asset: async (asset) => {
-        const first = await monaco({ asset, offset: 0 });
-        const offsets: number[] = [];
-        for (let offset = first.text.length; first.text.length > 0 && offset < first.total; offset += first.text.length) {
-          offsets.push(offset);
-        }
-        const rest = await Promise.all(offsets.map((offset) => monaco({ asset, offset })));
-        return [first, ...rest].map((part) => part.text).join("");
-      },
+      asset: (asset) => readChunked((offset) => monaco({ asset, offset })),
       file: async (input) => {
         const response = await read(input);
         if (response.status === "failed") throw new Error(response.error);

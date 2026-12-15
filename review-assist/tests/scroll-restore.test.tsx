@@ -4,9 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { useState } from "react";
 import type { View as HostView } from "react-native";
-import { CODE_LINE_HEIGHT, FILE_HEADER_HEIGHT } from "../client/diff-styles";
+import { codeMetrics, fileHeaderHeight } from "../client/diff-styles";
 import { FullView } from "../client/full-view";
 import { GuidedView } from "../client/guided-view";
+import { type GuidedPlace, withGuidedScroll } from "../client/scroll-anchor";
 import { blockLines, fullBlocks } from "../kit/shared/blocks";
 import { type ParsedDiff, parseDiff } from "../kit/shared/diff";
 import { guideBlocks } from "../shared/guide";
@@ -78,7 +79,9 @@ const added = (path: string, count: number): string[] => [
   ...Array.from({ length: count }, (_, i) => `+line ${i}`),
 ];
 const diff = parseDiff([...added("a.ts", 10), ...added("b.ts", 60), ""].join("\n"));
-const secondTop = FILE_HEADER_HEIGHT + blockLines(fullBlocks(diff)[0]) * CODE_LINE_HEIGHT;
+const { lineHeight } = codeMetrics(theme);
+const headerHeight = fileHeaderHeight(theme);
+const secondTop = headerHeight + blockLines(fullBlocks(diff)[0]) * lineHeight;
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -111,8 +114,8 @@ function renderWide(onScroll: (anchor: object) => void): void {
   );
 }
 
-function PagedGuide({ record, diff }: { record: GuideRecord; diff: ParsedDiff }) {
-  const [section, setSection] = useState(0);
+function PagedGuide({ record, diff, initial }: { record: GuideRecord; diff: ParsedDiff; initial?: GuidedPlace }) {
+  const [place, setPlace] = useState<GuidedPlace>(initial ?? { section: 0 });
   return (
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
       <GuidedView
@@ -127,9 +130,12 @@ function PagedGuide({ record, diff }: { record: GuideRecord; diff: ParsedDiff })
         guide={{ job: null, record, diff }}
         guideError={null}
         generate={() => undefined}
-        section={section}
-        onSection={setSection}
-        onScroll={() => undefined}
+        cancelGeneration={() => undefined}
+        section={place.section}
+        onSection={(section) => setPlace((current) => ({ ...current, section }))}
+        scroll={place.scrollGuided}
+        sectionScrolls={place.scrollSections}
+        onScroll={(anchor) => setPlace((current) => withGuidedScroll(current, anchor, false))}
         stateLoaded
         viewedMarks={[]}
         setViewed={() => undefined}
@@ -168,8 +174,84 @@ test("a file picked from another section of a paged guide opens that section scr
   fireEvent.press(screen.getByLabelText("Show c.ts"));
   layOutList();
   act(() => jest.advanceTimersByTime(3_000));
-  const cTop = FILE_HEADER_HEIGHT + blockLines(guideBlocks(parsed, record.sections)[1][0]) * CODE_LINE_HEIGHT;
+  const cTop = headerHeight + blockLines(guideBlocks(parsed, record.sections)[1][0]) * lineHeight;
   expect(mockScrollTo).toHaveBeenLastCalledWith(cTop);
+});
+
+test("paging away from a section and back returns to where it was scrolled", () => {
+  const raw = [...added("a.ts", 10), ...added("b.ts", 10), ...added("c.ts", 60), ""].join("\n");
+  const parsed = parseDiff(raw);
+  const linesOf = (fileIndex: number): GuideRecord["sections"][number]["regions"] =>
+    parsed.files[fileIndex].hunks.map((hunk) => ({ kind: "lines", hunkId: hunk.id, start: 0, end: hunk.lines.length - 1 }));
+  const record: GuideRecord = {
+    diffHash: "hash",
+    raw,
+    base: { label: "main", sha: "base" },
+    root: "/repo",
+    tree: "tree",
+    facts: { generated: {}, sizes: {}, lfs: [] },
+    sections: [
+      { id: "s1", title: "First", description: "", regions: [...linesOf(0), ...linesOf(2)] },
+      { id: "s2", title: "Second", description: "", regions: linesOf(1) },
+    ],
+    model: "model",
+    createdAt: "2026-12-02T00:00:00.000Z",
+  };
+  const list = () => screen.getAllByTestId("scroll").at(-1);
+  const settle = (): void => {
+    act(() => list()?.props.onLayout({ nativeEvent: { layout: { height: 400 } } }));
+    act(() => jest.advanceTimersByTime(3_000));
+  };
+  render(<PagedGuide record={record} diff={parsed} />);
+  settle();
+  const cTop = headerHeight + blockLines(guideBlocks(parsed, record.sections)[0][0]) * lineHeight;
+  act(() => list()?.props.onScroll({ nativeEvent: { contentOffset: { y: cTop + 30 } } }));
+
+  fireEvent.press(screen.getAllByLabelText("Next")[0]);
+  act(() => list()?.props.onLayout({ nativeEvent: { layout: { height: 400 } } }));
+  act(() => list()?.props.onScroll({ nativeEvent: { contentOffset: { y: 5 } } }));
+  settle();
+  mockScrollTo.mockClear();
+  fireEvent.press(screen.getAllByLabelText("Previous")[0]);
+  settle();
+
+  expect(mockScrollTo).toHaveBeenLastCalledWith(cTop + 30);
+});
+
+test("a regenerated guide opens at the top, not at the old guide's place", () => {
+  const raw = [...added("a.ts", 10), ...added("c.ts", 60), ""].join("\n");
+  const parsed = parseDiff(raw);
+  const regions = parsed.files.flatMap((file): GuideRecord["sections"][number]["regions"] =>
+    file.hunks.map((hunk) => ({ kind: "lines", hunkId: hunk.id, start: 0, end: hunk.lines.length - 1 })),
+  );
+  const record: GuideRecord = {
+    diffHash: "hash",
+    raw,
+    base: { label: "main", sha: "base" },
+    root: "/repo",
+    tree: "tree",
+    facts: { generated: {}, sizes: {}, lfs: [] },
+    sections: [{ id: "s1", title: "First", description: "", regions }],
+    model: "model",
+    createdAt: "2026-12-02T00:00:00.000Z",
+  };
+  const old = { guide: "2026-12-01T00:00:00.000Z", section: 0, path: "c.ts", within: 30 };
+  render(<PagedGuide record={record} diff={parsed} initial={{ section: 0, scrollGuided: old }} />);
+  act(() => screen.getAllByTestId("scroll").at(-1)?.props.onLayout({ nativeEvent: { layout: { height: 400 } } }));
+  act(() => jest.advanceTimersByTime(3_000));
+
+  const cTop = headerHeight + blockLines(guideBlocks(parsed, record.sections)[0][0]) * lineHeight;
+  expect(mockScrollTo).not.toHaveBeenCalledWith(cTop + 30);
+});
+
+test("a regenerated guide keeps none of the old guide's section places", () => {
+  const anchor = (guide: string, section: number) => ({ guide, section, path: "a.ts", within: 10 });
+  const start: GuidedPlace = { section: 0 };
+  const old = withGuidedScroll(withGuidedScroll(start, anchor("old", 0), false), anchor("old", 1), false);
+  expect(Object.keys(old.scrollSections ?? {})).toEqual(["old:0", "old:1"]);
+
+  const fresh = withGuidedScroll(old, anchor("new", 1), false);
+  expect(fresh.scrollSections).toEqual({ "new:1": anchor("new", 1) });
 });
 
 test("a wide full diff mounts back at the saved place within its file, and saves where it is scrolled to", () => {

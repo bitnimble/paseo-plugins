@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Modal } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { Button, Notice } from "../kit/client/controls";
+import { textSize } from "../kit/client/font-sizes";
 
 export function TrustNotice({
   theme,
@@ -41,7 +42,7 @@ export function TrustDialog({
   onOpenChange(open: boolean): void;
   onTrust(): void;
 }) {
-  const body = { fontSize: 14, lineHeight: 20, color: theme.colors.foreground };
+  const body = { ...textSize(theme, "base"), color: theme.colors.foreground };
   return (
     <Modal title={`Trust ${project}?`} open={open} onOpenChange={onOpenChange}>
       <Modal.Content>

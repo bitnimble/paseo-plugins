@@ -1,17 +1,41 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { StyleSheet } from "react-native";
+import { codeLineHeight, fontSizes, textLineHeight } from "../kit/client/font-sizes";
 import { IN_SCOPE_ALPHA, MONOSPACE, diffAlpha, tint } from "../kit/client/palette";
 
-export const CODE_FONT_SIZE = 12;
-export const CODE_LINE_HEIGHT = 18;
-export const FILE_HEADER_HEIGHT = 30;
+const MIN_FILE_HEADER_HEIGHT = 30;
+
+export function fileHeaderHeight(theme: PluginTheme): number {
+  return Math.max(MIN_FILE_HEADER_HEIGHT, textLineHeight(fontSizes(theme).base) + 10);
+}
+
+export interface CodeMetrics {
+  readonly fontSize: number;
+  readonly lineHeight: number;
+}
+
+export function codeMetrics(theme: PluginTheme): CodeMetrics {
+  const fontSize = fontSizes(theme).code;
+  return { fontSize, lineHeight: codeLineHeight(fontSize) };
+}
+
+export function numberGutterWidth(metrics: CodeMetrics, digits: number): number {
+  return digits * Math.ceil(metrics.fontSize * 0.62) + 12;
+}
 
 export type DiffStyles = ReturnType<typeof createStyles>;
 
 export function createStyles(theme: PluginTheme) {
+  const metrics = codeMetrics(theme);
+  const headerHeight = fileHeaderHeight(theme);
+  return { metrics, headerHeight, ...createSheet(theme, metrics, headerHeight) };
+}
+
+function createSheet(theme: PluginTheme, metrics: CodeMetrics, headerHeight: number) {
   const { colors } = theme;
   const alpha = diffAlpha(theme);
-  const code = { fontFamily: MONOSPACE, fontSize: CODE_FONT_SIZE, lineHeight: CODE_LINE_HEIGHT } as const;
+  const sm = fontSizes(theme).sm;
+  const code = { fontFamily: MONOSPACE, ...metrics } as const;
   const row = { flexDirection: "row" } as const;
   const number = {
     ...code,
@@ -28,7 +52,7 @@ export function createStyles(theme: PluginTheme) {
       flexDirection: "row",
       alignItems: "center",
       gap: 8,
-      minHeight: FILE_HEADER_HEIGHT,
+      minHeight: headerHeight,
       paddingLeft: 12,
       paddingRight: 8,
       borderBottomWidth: 1,
@@ -47,7 +71,7 @@ export function createStyles(theme: PluginTheme) {
       borderWidth: 1,
       borderColor: colors.border,
     },
-    viewedLabel: { fontSize: 12, color: colors.foregroundMuted },
+    viewedLabel: { fontSize: sm, color: colors.foregroundMuted },
     body: { borderBottomWidth: 1, borderBottomColor: colors.border },
     row,
     addRow: { ...row, backgroundColor: tint(colors.statusSuccess, alpha.addLine) },
@@ -74,6 +98,6 @@ export function createStyles(theme: PluginTheme) {
     code: { ...code, flex: 1, flexShrink: 1, paddingHorizontal: 8, color: colors.foreground },
     codeSideways: { ...code, paddingHorizontal: 8, color: colors.foreground },
     mutedCode: { ...code, flex: 1, paddingHorizontal: 8, color: colors.foregroundMuted },
-    note: { fontSize: 12, lineHeight: 18, paddingHorizontal: 12, paddingVertical: 6, color: colors.foregroundMuted },
+    note: { fontSize: sm, lineHeight: textLineHeight(sm), paddingHorizontal: 12, paddingVertical: 6, color: colors.foregroundMuted },
   });
 }

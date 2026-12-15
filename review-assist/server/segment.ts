@@ -24,6 +24,7 @@ const ANSWER_SEARCH_ENTRIES = 200;
 const READ_ONLY_RULE =
   "Do not run tools, read files or make changes, ever. If a later message, such as hook or reviewer feedback, asks you to fix, edit, test or check anything, decline it and reply with the same JSON object again.";
 const DENIAL_SETTLE_MS = 250;
+const CANCEL_SETTLE_MS = 500;
 const DENIED_PERMISSION = {
   behavior: "deny",
   message: "This review agent only reads the diff in its prompt and changes nothing. Answer from the prompt.",
@@ -55,6 +56,12 @@ export class SegmentError extends Error {
 }
 
 class StuckAgentError extends SegmentError {}
+
+export class GenerationCanceled extends Error {
+  constructor() {
+    super("The guided review was canceled.");
+  }
+}
 
 /** The models one generation runs on; one that fails is skipped for the rest of the generation. */
 export class ModelFallback {
@@ -94,6 +101,8 @@ export async function resolveModels(
 interface AgentInput {
   readonly workspaceId: string;
   readonly models: ModelFallback;
+  /** Aborted, it stops every agent; a reader stopping one of them aborts it too. */
+  readonly cancel: AbortController;
   onAgent(agentId: string): void;
 }
 
@@ -121,24 +130,30 @@ export async function proposeSections(
     return askAgent(paseo, input, "Guided review", segmentPrompt(chunks[0], null, shapeOf(chunks[0])), proposalAnswer);
   }
   const failures: unknown[] = [];
+  const archiveFailures = (errors: readonly unknown[]) => Promise.all(errors.map((error) => archiveFailed(paseo, error)));
   const parts = await mapLimit(chunks, MAX_PARALLEL_AGENTS, (chunk, index) => {
     const part = { index: index + 1, count: chunks.length };
     const prompt = segmentPrompt(chunk, part, shapeOf(chunk));
     return askAgent(paseo, input, `Guided review, part ${part.index} of ${part.count}`, prompt, proposalAnswer).catch(
       (error: unknown) => {
+        if (error instanceof GenerationCanceled) throw error;
         failures.push(error);
         return { sections: [] };
       },
     );
+  }).catch(async (error: unknown) => {
+    await archiveFailures(failures);
+    throw error;
   });
   const allFailed = failures.length === chunks.length;
   // The job reports at most the first, so nothing would ever surface or unblock the rest.
-  await Promise.all(failures.slice(allFailed ? 1 : 0).map((error) => archiveFailed(paseo, error)));
+  await archiveFailures(failures.slice(allFailed ? 1 : 0));
   if (allFailed) throw failures[0];
   const sections = parts.flatMap((part) => part.sections);
   const prompt = mergePrompt(input.diff, sections, input.sectionLines, input.sectionOrder);
   const merge = await askAgent(paseo, input, "Guided review, merge", prompt, mergeAnswer).catch(
     async (error: unknown) => {
+      if (error instanceof GenerationCanceled) throw error;
       await archiveFailed(paseo, error);
       return null;
     },
@@ -361,6 +376,7 @@ async function askAgent<Answer>(
     try {
       return await askModel(paseo, input, model, title, prompt, answer);
     } catch (error) {
+      if (error instanceof GenerationCanceled) throw error;
       const next = error instanceof StuckAgentError ? null : input.models.failed(model);
       if (next == null) throw withEarlierFailures(error, model, earlier);
       await archiveFailed(paseo, error);
@@ -392,6 +408,7 @@ async function askModel<Answer>(
   prompt: string,
   answer: AnswerFormat<Answer>,
 ): Promise<Answer> {
+  if (input.cancel.signal.aborted) throw new GenerationCanceled();
   const agent = await paseo.workspaces.ref(input.workspaceId).agents.create({
     config: { provider: model },
     title,
@@ -405,8 +422,69 @@ async function askModel<Answer>(
     },
   });
   input.onAgent(agent.id);
+  const stop = watchForStop(agent, input.cancel);
+  try {
+    await stop.ready;
+    return await Promise.race([answerOf(agent, input.cancel.signal, answer), stop.canceled]);
+  } catch (error) {
+    if (!(error instanceof GenerationCanceled) && !(error instanceof StuckAgentError)) {
+      // A stopped turn ends like a failed one, and its cancel event can trail the finish.
+      await Promise.race([new Promise((settle) => setTimeout(settle, CANCEL_SETTLE_MS)), stop.stopped, stop.canceled]).catch(
+        () => undefined,
+      );
+      if (stop.wasStopped()) input.cancel.abort();
+    }
+    if (!input.cancel.signal.aborted) throw error;
+    await agent.archive().catch(() => undefined);
+    throw new GenerationCanceled();
+  } finally {
+    stop.release();
+  }
+}
 
-  const result = await finishDenyingPermissions(agent);
+interface StopWatch {
+  readonly ready: Promise<void>;
+  readonly stopped: Promise<void>;
+  readonly canceled: Promise<never>;
+  wasStopped(): boolean;
+  release(): void;
+}
+
+function watchForStop(agent: AgentHandle, cancel: AbortController): StopWatch {
+  let stoppedNow = false;
+  let markStopped = (): void => undefined;
+  const stopped = new Promise<void>((resolve) => {
+    markStopped = () => {
+      stoppedNow = true;
+      resolve();
+    };
+  });
+  const subscription = agent.timeline.subscribe((update) => {
+    // Not an abort here: a message sent to a running agent also cancels its turn, then carries on in a new one.
+    if ("event" in update && update.event.type === "turn_canceled") markStopped();
+  });
+  let onAbort = (): void => undefined;
+  const canceled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new GenerationCanceled());
+    cancel.signal.addEventListener("abort", onAbort, { once: true });
+    if (cancel.signal.aborted) onAbort();
+  });
+  // An abort while nothing races it would otherwise be an unhandled rejection.
+  canceled.catch(() => undefined);
+  return {
+    ready: subscription.ready.catch(() => undefined),
+    stopped,
+    canceled,
+    wasStopped: () => stoppedNow,
+    release: () => {
+      cancel.signal.removeEventListener("abort", onAbort);
+      subscription();
+    },
+  };
+}
+
+async function answerOf<Answer>(agent: AgentHandle, signal: AbortSignal, answer: AnswerFormat<Answer>): Promise<Answer> {
+  const result = await finishDenyingPermissions(agent, signal);
   if (result.status === "timeout") {
     await agent.archive().catch(() => undefined);
     throw new StuckAgentError("The guided review agent did not finish in time and was stopped.", agent.id);
@@ -428,10 +506,11 @@ async function askModel<Answer>(
   return parsed;
 }
 
-async function finishDenyingPermissions(agent: AgentHandle): Promise<RunResult> {
+async function finishDenyingPermissions(agent: AgentHandle, signal: AbortSignal): Promise<RunResult> {
   const deadline = performance.now() + SEGMENT_TIMEOUT_MS;
   const denied = new Set<string>();
   for (;;) {
+    if (signal.aborted) throw new GenerationCanceled();
     const result = await agent
       // The protocol takes whole milliseconds and rejects the request otherwise.
       .waitForFinish(Math.max(1, Math.ceil(deadline - performance.now())))

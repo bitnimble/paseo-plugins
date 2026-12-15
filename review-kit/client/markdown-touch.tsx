@@ -12,6 +12,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { fontSizes } from "./font-sizes";
 
 // Native Text reports no selection; a text field the user can't change does.
 export const SELECTABLE_FIELDS = Platform.OS !== "web";
@@ -120,6 +121,7 @@ export function TouchMenu({
   onClose(): void;
 }) {
   const { colors } = theme;
+  const sizes = fontSizes(theme);
   const screen = useWindowDimensions();
   const place =
     anchor == null
@@ -155,7 +157,7 @@ export function TouchMenu({
           <View key={section.title} accessibilityRole="menu">
             <Text
               accessibilityRole="header"
-              style={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 2, fontSize: 11, fontWeight: "600", color: colors.foregroundMuted }}
+              style={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 2, fontSize: Math.round(sizes.sm * 0.9), fontWeight: "600", color: colors.foregroundMuted }}
             >
               {section.title}
             </Text>
@@ -171,11 +173,11 @@ export function TouchMenu({
                   backgroundColor: pressed ? colors.surface2 : undefined,
                 })}
               >
-                <Text style={{ fontSize: 14, color: colors.foreground }} numberOfLines={1}>
+                <Text style={{ fontSize: sizes.base, color: colors.foreground }} numberOfLines={1}>
                   {item.label}
                 </Text>
                 {item.detail == null ? null : (
-                  <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{item.detail}</Text>
+                  <Text style={{ fontSize: sizes.sm, color: colors.foregroundMuted }}>{item.detail}</Text>
                 )}
               </Pressable>
             ))}

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import type { PluginRpcContract, SettingsDefinition } from "@getpaseo/plugin";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import contribute from "../server/index";
 import { LanguageServers } from "../server/lsp/pool";
@@ -20,19 +21,17 @@ const NO_PASEO = {} as unknown as PluginHandlerContext["paseo"];
 
 function fakeServer(): { server: PluginServerContext; call(name: string, input: unknown): Promise<unknown> } {
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
-  const server: PluginServerContext = {
-    registerSettings: (definition) => ({
+  const server = {
+    registerSettings: (definition: SettingsDefinition) => ({
       read: async () => ({ status: "ready", revision: "", values: definition.schema.parse({}) }),
       subscribe: () => () => undefined,
     }),
-    handle: (contract, handler) => {
+    handle: (contract: PluginRpcContract, handler: (input: unknown, context: PluginHandlerContext) => unknown) => {
       handlers.set(contract.name, async (input) => handler(await contract.input.parseAsync(input), { paseo: NO_PASEO }));
     },
-    registerProvider: () => undefined,
-    registerUsageSource: () => undefined,
     on: () => () => undefined,
     before: () => () => undefined,
-  };
+  } as unknown as PluginServerContext;
   const call = async (name: string, input: unknown): Promise<unknown> => {
     const handler = handlers.get(name);
     assert.ok(handler, name);

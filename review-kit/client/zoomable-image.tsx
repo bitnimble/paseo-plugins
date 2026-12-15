@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type GestureResponderEvent, Image, type NativeTouchEvent, PanResponder, Text, View } from "react-native";
 import { IconButton } from "./controls";
+import { fontSizes } from "./font-sizes";
 
 const MAX_SCALE = 3;
 const MAX_FRAME_HEIGHT = 480;
@@ -174,7 +175,7 @@ export function ZoomableImage({
                 disabled={zoomed == null}
                 onPress={() => step(1 / STEP)}
               />
-              <Text style={{ minWidth: 40, textAlign: "center", fontSize: 12, color: theme.colors.foregroundMuted }}>
+              <Text style={{ minWidth: 40, textAlign: "center", fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted }}>
                 {Math.round(camera.scale * 100)}%
               </Text>
               <IconButton

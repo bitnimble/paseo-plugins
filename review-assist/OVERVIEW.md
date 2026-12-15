@@ -100,9 +100,10 @@ above each diagram keep fewer or more links out, fading the nodes two or more li
 of the diagram is left out, a short stub drawn like the cut link and ending in a double slash, with
 room kept for it in the layout, marking each side of a node whose links were cut, so a large
 diagram shows only what changed and its surroundings. It starts fitted to the pane's width; the
-buttons above it zoom, as does pinching on a phone, and once zoomed in, a drag pans it. The daemon
-draws it in a worker thread, as an SVG for the web and a PNG for the phone apps; other diagram
-kinds and files that don't parse say so above the text diff.
+buttons above it zoom, as does pinching on a phone, and once zoomed in, a drag pans it. The panel
+draws it in a hidden sandboxed frame, loaded the first time a diagram shows, as an SVG for the web
+and a PNG for the phone apps; other diagram kinds and files that don't parse say so above the text
+diff.
 
 Markdown files (`.md`, `.markdown`) open as their text diff, with **Visual** in the file's header to
 read the change as the document renders. Headings, paragraphs, list items, quotes, rules, code
@@ -134,7 +135,11 @@ The review scrolls as one document with one
 scrollbar; in Monaco a long file scrolls up until it fills the pane, holds there while its lines
 scroll past, then moves on. A file's header, with its name and **Viewed**, stays at the top of the
 pane while its lines scroll past. Each file stops after 400 changed lines, or at its last comment, with a
-button beneath that shows 2,000 more at a time.
+button beneath that shows 2,000 more at a time. A guided review's section shown one at a time is cut
+as a whole instead: up to 2,000 changed lines it shows every file in full, however long one is; past
+that its largest files above 500 changed lines stop at 500, largest first, until the rest fits.
+Collapsed files don't count. Each section keeps its own place, so paging back to one returns to
+where you left it.
 
 Language servers can run a project's code, so as in VS Code they stay off until you trust the
 project. A banner offers to, and **View → Hover and go to definition** switches it either way;
@@ -147,7 +152,9 @@ the toolbar, and so to that model's provider. **Model** lists **Automatic** and 
 pressing a provider shows its models. The agent runs in the reviewed workspace while it works,
 so you can open it to follow along, and it is archived once it answers. A diff too large for one
 agent is split by path into parts, one agent each, up to four at a time, and one more agent merges
-and orders their sections; a part whose agent fails leaves its lines under **Other changes**. The result is
+and orders their sections; a part whose agent fails leaves its lines under **Other changes**.
+**Cancel** beside **Analysing changes…** stops the generation and archives its agents, as does
+stopping one of its agents yourself; the guide shown before, if any, stays. The result is
 cached per diff on the daemon; when the diff changes, the panel says so and offers to regenerate.
 **Refresh** in the toolbar has **Refresh Git state**, to reread the diff, and **Regenerate guided
 review**, to run the agent again on the current diff at any time. Reading the diff uses a copy of the
@@ -214,11 +221,6 @@ make, such as an edit a Stop hook talked them into, and lets them carry on.
 
 **Load web images**, on by default, shows a markdown file's images from the web in the visual view as
 it opens. Off, each waits for a tap, so reading a change doesn't tell an image's server you did.
-
-**Updates**, on the same page, asks Paseo whether the source the plugin was installed from has a
-newer version, and links to the changes. Nothing is installed until you press **Update**, which runs
-Paseo's own plugin updater on the daemon host. The build runs in the background, and the plugin
-restarts on the new version once it's ready.
 
 Guided reviews, viewed marks, draft comments, each workspace's diff choice and project trust are
 stored on the daemon host under

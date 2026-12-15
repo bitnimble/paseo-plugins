@@ -15,7 +15,8 @@ import { CODE_SURFACE, MONOSPACE, diffAlpha, tint } from "../kit/client/palette"
 import { messageOf } from "../kit/shared/errors";
 import type { LspPosition } from "../shared/lsp";
 import { type PeekLocation, type PeekOutcome, peekRpc } from "../shared/protocol";
-import { CODE_FONT_SIZE, CODE_LINE_HEIGHT } from "./diff-styles";
+import { fontSizes } from "../kit/client/font-sizes";
+import { type CodeMetrics, codeMetrics, numberGutterWidth } from "./diff-styles";
 import type { LineChanges } from "./line-changes";
 import type { CodeSource } from "./monaco/review-monaco";
 import { type SyntaxPalette, coloredTokens } from "../kit/client/syntax-colors";
@@ -35,8 +36,6 @@ export interface PeekTarget {
   readonly word: string;
 }
 
-const FRAME_WIDTH = Math.round(CODE_LINE_HEIGHT / 9);
-const HEAD_HEIGHT = Math.ceil(CODE_LINE_HEIGHT * 1.2);
 const MATCH_ALPHA = 0.3;
 const VISIBLE_LINES = 14;
 const LINES_ABOVE_DEFINITION = 2;
@@ -182,7 +181,7 @@ function PeekLines({
   onFollow(line: number, text: string, at: number): void;
 }) {
   const { first, lines, tokens, range } = location;
-  const gutter = String(first + lines.length).length * Math.ceil(CODE_FONT_SIZE * 0.62) + 12;
+  const gutter = numberGutterWidth(styles.metrics, String(first + lines.length).length);
   const scroller = useRef<NativeScrollView>(null);
   const placed = useRef(false);
   const top = Math.max(first, range.start.line - LINES_ABOVE_DEFINITION);
@@ -243,13 +242,21 @@ function splitPath(path: string): { name: string; directory: string } {
 type PeekStyles = ReturnType<typeof createPeekStyles>;
 
 function createPeekStyles(theme: PluginTheme) {
+  const metrics = codeMetrics(theme);
+  return { metrics, ...createPeekSheet(theme, metrics) };
+}
+
+function createPeekSheet(theme: PluginTheme, metrics: CodeMetrics) {
   const { colors } = theme;
   const alpha = diffAlpha(theme);
-  const code = { fontFamily: MONOSPACE, fontSize: CODE_FONT_SIZE, lineHeight: CODE_LINE_HEIGHT } as const;
+  const { lineHeight } = metrics;
+  const frameWidth = Math.round(lineHeight / 9);
+  const sm = fontSizes(theme).sm;
+  const code = { fontFamily: MONOSPACE, ...metrics } as const;
   return StyleSheet.create({
     frame: {
-      borderTopWidth: FRAME_WIDTH,
-      borderBottomWidth: FRAME_WIDTH,
+      borderTopWidth: frameWidth,
+      borderBottomWidth: frameWidth,
       borderColor: colors.accent,
       backgroundColor: colors.surface1,
     },
@@ -257,14 +264,14 @@ function createPeekStyles(theme: PluginTheme) {
       flexDirection: "row",
       alignItems: "center",
       gap: 2,
-      minHeight: HEAD_HEIGHT,
+      minHeight: Math.ceil(lineHeight * 1.2),
       paddingLeft: 20,
       paddingRight: 4,
       backgroundColor: colors.surface2,
     },
-    title: { flex: 1, fontSize: 13 },
+    title: { flex: 1, fontSize: sm },
     filename: { color: colors.foreground },
-    description: { fontSize: 13 * 0.9, color: colors.foregroundMuted },
+    description: { fontSize: sm * 0.9, color: colors.foregroundMuted },
     hover: {
       paddingHorizontal: 8,
       paddingVertical: 4,
@@ -272,11 +279,11 @@ function createPeekStyles(theme: PluginTheme) {
       borderBottomColor: colors.border,
     },
     message: { ...code, paddingHorizontal: 20, paddingVertical: 6, color: colors.foregroundMuted },
-    body: { maxHeight: VISIBLE_LINES * CODE_LINE_HEIGHT },
+    body: { maxHeight: VISIBLE_LINES * lineHeight },
     lines: { paddingVertical: 2 },
     row: { flexDirection: "row" },
     addedRow: { flexDirection: "row", backgroundColor: tint(colors.statusSuccess, alpha.addLine) },
-    removedRow: { flexDirection: "row", minHeight: CODE_LINE_HEIGHT, backgroundColor: tint(colors.statusDanger, alpha.delLine) },
+    removedRow: { flexDirection: "row", minHeight: lineHeight, backgroundColor: tint(colors.statusDanger, alpha.delLine) },
     number: { ...code, color: colors.foregroundMuted, textAlign: "right", paddingRight: 7 },
     code: { ...code, flex: 1, flexShrink: 1, paddingHorizontal: 8, color: colors.foreground },
     match: { backgroundColor: tint(colors.accent, MATCH_ALPHA) },

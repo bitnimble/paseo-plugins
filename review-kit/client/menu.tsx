@@ -3,6 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, type Ref, type RefObject, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { FieldTrigger, ToolbarTrigger } from "./controls";
+import { fontSizes, textSize } from "./font-sizes";
 import { menuOffset } from "./menu-placement";
 
 const NARROW_WIDTH = 720;
@@ -189,8 +190,8 @@ export function MenuItem({
         {checked === true ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={{ fontSize: 14, lineHeight: 18, color: theme.colors.foreground }}>{label}</Text>
-        {hint == null ? null : <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>{hint}</Text>}
+        <Text style={{ ...textSize(theme, "base"), color: theme.colors.foreground }}>{label}</Text>
+        {hint == null ? null : <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted }}>{hint}</Text>}
       </View>
       {trailing == null ? null : <Icon name={trailing} size={14} color={theme.colors.foregroundMuted} />}
     </Pressable>
@@ -199,7 +200,7 @@ export function MenuItem({
 
 export function MenuHeading({ theme, children }: { theme: PluginTheme; children: string }) {
   return (
-    <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted, paddingHorizontal: 12, paddingVertical: 4 }}>
+    <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted, paddingHorizontal: 12, paddingVertical: 4 }}>
       {children}
     </Text>
   );

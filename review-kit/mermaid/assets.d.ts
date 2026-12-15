@@ -1,10 +1,5 @@
-// esbuild's binary loader, in `npm run build-mermaid`.
+// esbuild's binary loader, in `npm run build-mermaid-test`.
 declare module "*.ttf" {
-  const bytes: Uint8Array;
-  export default bytes;
-}
-
-declare module "*.wasm" {
   const bytes: Uint8Array;
   export default bytes;
 }

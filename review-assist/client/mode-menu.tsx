@@ -4,6 +4,7 @@ import { TextInput } from "@getpaseo/plugin/client/ui";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { type RefObject, useState } from "react";
 import { Text, type View } from "react-native";
+import { fontSizes } from "../kit/client/font-sizes";
 import { Dropdown, MenuHeading, MenuItem, MenuSeparator } from "../kit/client/menu";
 import { DEFAULT_BRANCH_MODE, type DiffMode, UNCOMMITTED_MODE, modeKey } from "../kit/shared/protocol";
 import { type DiffBase, branchesRpc } from "../shared/protocol";
@@ -80,7 +81,7 @@ function BranchPicker({
   const matches = (data?.branches ?? []).filter(
     (name) => name !== data?.defaultBranch && name.toLowerCase().includes(needle),
   );
-  const muted = { fontSize: 12, color: theme.colors.foregroundMuted, paddingHorizontal: 12, paddingVertical: 4 };
+  const muted = { fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted, paddingHorizontal: 12, paddingVertical: 4 };
   return (
     <>
       <TextInput
@@ -99,7 +100,7 @@ function BranchPicker({
           borderWidth: 1,
           borderColor: theme.colors.border,
           color: theme.colors.foreground,
-          fontSize: 14,
+          fontSize: fontSizes(theme).base,
         }}
       />
       {error != null ? (

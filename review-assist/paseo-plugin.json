@@ -12,6 +12,6 @@
     ["npm", "run", "build-server"]
   ],
   "requirements": {
-    "paseo": ">=0.13.0"
+    "paseo": ">=0.20.0"
   }
 }

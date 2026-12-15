@@ -7,6 +7,8 @@ import { IconButton, Tabs } from "../kit/client/controls";
 import { ErrorBoundary } from "../kit/client/error-boundary";
 import { Dropdown, MenuBackdrop, MenuHeading, MenuItem, MenuSeparator, Toolbar } from "../kit/client/menu";
 import { ModelMenu } from "../kit/client/model-menu";
+import { fontSizes } from "../kit/client/font-sizes";
+import { MermaidFrame } from "../kit/client/mermaid-view";
 import { MONOSPACE, compactCount } from "../kit/client/palette";
 import { SendComments } from "../kit/client/send-comments";
 import { DEFAULT_BRANCH_MODE, type DiffMode, diffModeSchema, modeKey } from "../kit/shared/protocol";
@@ -18,7 +20,7 @@ import { ModeMenu } from "./mode-menu";
 import { type LineChanges, diffLineChanges } from "./line-changes";
 import { fitsPane } from "./panes";
 import { LanguageFeatures } from "./peek";
-import { type ScrollAnchor, scrollAnchorSchema } from "./scroll-anchor";
+import { type ScrollAnchor, scrollAnchorSchema, withGuidedScroll } from "./scroll-anchor";
 import { TrustDialog, TrustNotice } from "./trust";
 import { useCodeIntelligence, useDifftasticStatus } from "./use-code";
 import { useSharedMode } from "./use-mode";
@@ -33,6 +35,7 @@ const placeSchema = z.object({
   tab: z.enum(["guided", "full"]),
   section: z.number().int().nonnegative(),
   scrollGuided: scrollAnchorSchema.optional(),
+  scrollSections: z.record(z.string(), scrollAnchorSchema).optional(),
   scrollFull: scrollAnchorSchema.optional(),
 });
 type Place = z.infer<typeof placeSchema>;
@@ -60,7 +63,9 @@ const DEFAULT_SETTINGS = reviewSettings.schema.parse({});
 export function ReviewPanel(props: PluginWorkspacePanelProps) {
   return (
     <ErrorBoundary theme={props.theme}>
-      <Review {...props} />
+      <MermaidFrame>
+        <Review {...props} />
+      </MermaidFrame>
     </ErrorBoundary>
   );
 }
@@ -89,8 +94,8 @@ function Review({ theme, layout, workspaceId, navigation, tab: panelTab }: Plugi
   const { tab, section } = place;
   const placeRef = useRef(place);
   placeRef.current = place;
-  const setScrollGuided = (scrollGuided: ScrollAnchor) =>
-    setPlace({ ...placeRef.current, scrollGuided, section: scrollGuided.section ?? placeRef.current.section });
+  const setScrollGuided = (anchor: ScrollAnchor) =>
+    setPlace(withGuidedScroll(placeRef.current, anchor, view.sections === "continuous"));
   const setScrollFull = (scrollFull: ScrollAnchor) => setPlace({ ...placeRef.current, scrollFull });
   const [menu, setMenu] = useState<Menu | null>(null);
   const toolbar = useRef<View>(null);
@@ -120,7 +125,7 @@ function Review({ theme, layout, workspaceId, navigation, tab: panelTab }: Plugi
   useCodeIntelligence(
     languageFeatures != null && live.status === "ready" ? { ...languageFeatures, root: live.source.root } : null,
   );
-  const muted = { color: theme.colors.foregroundMuted, fontSize: 12 };
+  const muted = { color: theme.colors.foregroundMuted, fontSize: fontSizes(theme).sm };
 
   if (workspace == null || sharedMode.status === "loading") return <Loading />;
   if (workspace.projectKind !== "git") {
@@ -356,9 +361,11 @@ function Review({ theme, layout, workspaceId, navigation, tab: panelTab }: Plugi
             guide={review.guide}
             guideError={review.guideError}
             generate={review.generate}
+            cancelGeneration={review.cancelGeneration}
             section={section}
             onSection={(next) => setPlace({ ...place, section: next })}
             scroll={place.scrollGuided}
+            sectionScrolls={place.scrollSections}
             onScroll={setScrollGuided}
             stateLoaded={review.stateLoaded}
             viewedMarks={review.state.viewed}

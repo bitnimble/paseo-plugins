@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { countByPath } from "../kit/client/comments";
 import { Button, Notice } from "../kit/client/controls";
+import { fontSizes, textSize } from "../kit/client/font-sizes";
 import type { CommentStore } from "../kit/client/use-comment-drafts";
 import { type FileBlock, blockCounts, blockFingerprint } from "../kit/shared/blocks";
 import type { ParsedDiff } from "../kit/shared/diff";
@@ -18,7 +19,13 @@ import { type ReviewLine, blockFor } from "./line-changes";
 import { reviewMonaco } from "./monaco/review-monaco";
 import { FileList, Filtered, UnlessFolded, useCurrentBlock } from "./panes";
 import { ReviewSplit } from "./review-split";
-import { SCROLL_PERSIST_MS, type ScrollAnchor, useDebouncedCallback, useRestoreGate } from "./scroll-anchor";
+import {
+  SCROLL_PERSIST_MS,
+  type ScrollAnchor,
+  sectionScrollKey,
+  useDebouncedCallback,
+  useRestoreGate,
+} from "./scroll-anchor";
 import type { GuideState, LiveDiff } from "./use-review";
 
 interface GuidedViewProps {
@@ -34,9 +41,11 @@ interface GuidedViewProps {
   readonly guide: GuideState | null;
   readonly guideError: string | null;
   readonly generate: () => void;
+  readonly cancelGeneration: () => void;
   readonly section: number;
   readonly onSection: (index: number) => void;
   readonly scroll?: ScrollAnchor;
+  readonly sectionScrolls?: Readonly<Record<string, ScrollAnchor>>;
   readonly onScroll: (anchor: ScrollAnchor) => void;
   readonly stateLoaded: boolean;
   readonly viewedMarks: readonly ViewedMark[];
@@ -57,9 +66,11 @@ export function GuidedView({
   guide,
   guideError,
   generate,
+  cancelGeneration,
   section,
   onSection,
   scroll,
+  sectionScrolls,
   onScroll,
   stateLoaded,
   viewedMarks,
@@ -78,7 +89,16 @@ export function GuidedView({
   const notices = (
     <>
       {job?.status === "running" ? (
-        <Notice theme={theme} tone="progress" actions={agentButton(job.agentId)}>
+        <Notice
+          theme={theme}
+          tone="progress"
+          actions={
+            <>
+              {agentButton(job.agentId)}
+              <Button theme={theme} size="xs" variant="ghost" label="Cancel" icon="X" onPress={cancelGeneration} />
+            </>
+          }
+        >
           Analysing changes…
         </Notice>
       ) : null}
@@ -117,10 +137,10 @@ export function GuidedView({
         {notices}
         {job == null ? (
           <View style={{ padding: narrow ? 16 : 24, gap: 12, maxWidth: 560 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>
+            <Text style={{ color: theme.colors.foreground, ...textSize(theme, "base"), fontWeight: "600" }}>
               Guided review
             </Text>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14, lineHeight: 20 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, ...textSize(theme, "base") }}>
               An agent splits the diff into sections by intent and layer, ordered so each builds on the last.
               It only picks line ranges, so every line you review is the real diff, and the sections add up to
               exactly the full diff.
@@ -157,6 +177,7 @@ export function GuidedView({
         selected={section}
         onSelect={onSection}
         scroll={scroll}
+        sectionScrolls={sectionScrolls}
         onScroll={onScroll}
         stateLoaded={stateLoaded}
         viewedMarks={viewedMarks}
@@ -179,7 +200,8 @@ function Sections({
   diff,
   selected,
   onSelect,
-  scroll,
+  scroll: lastScroll,
+  sectionScrolls,
   onScroll,
   stateLoaded,
   viewedMarks,
@@ -198,6 +220,7 @@ function Sections({
   selected: number;
   onSelect(index: number): void;
   scroll?: ScrollAnchor;
+  sectionScrolls?: Readonly<Record<string, ScrollAnchor>>;
   onScroll(anchor: ScrollAnchor): void;
   stateLoaded: boolean;
   viewedMarks: readonly ViewedMark[];
@@ -224,9 +247,11 @@ function Sections({
   const section = record.sections[index];
   const blocks = blocksBySection[index];
   const listKey = continuous ? record.createdAt : `${record.createdAt}:${section.id}`;
+  const guideScroll = lastScroll?.guide == null || lastScroll.guide === record.createdAt ? lastScroll : undefined;
+  const scroll = continuous ? guideScroll : (sectionScrolls?.[sectionScrollKey(record.createdAt, index)] ?? guideScroll);
   // Keyed like the DiffList, so each remount restores afresh.
   const gate = useRestoreGate(listKey);
-  const persist = useDebouncedCallback(onScroll, SCROLL_PERSIST_MS, listKey);
+  const persist = useDebouncedCallback(onScroll, SCROLL_PERSIST_MS, record.createdAt, (anchor) => anchor.section);
   const listBlocks = continuous ? allBlocks : blocks;
   const top = useCurrentBlock(listKey, listBlocks);
   const sectionAt = (blockIndex: number): number => (continuous ? sectionOfBlock[blockIndex] : index);
@@ -392,7 +417,7 @@ function Sections({
                 />
               </Pressable>
               <Text
-                style={{ flex: 1, fontSize: 14, lineHeight: 20, color: theme.colors.foreground, fontWeight: "600" }}
+                style={{ flex: 1, ...textSize(theme, "base"), color: theme.colors.foreground, fontWeight: "600" }}
                 numberOfLines={2}
               >
                 {sectionIndex + 1}. {item.title}
@@ -436,13 +461,16 @@ function Sections({
       comments={comments}
       listKey={listKey}
       blocks={listBlocks}
+      cappedBySection={!continuous}
       restore={restore}
       restoreReady={stateLoaded && allBlocks.length > 0}
       onRestored={gate.markRestored}
       onTopBlock={(blockIndex, within) => {
         setTopSection(sectionAt(blockIndex));
         top.onTop(listBlocks[blockIndex]);
-        if (gate.hasRestored()) persist({ section: sectionAt(blockIndex), path: listBlocks[blockIndex].file.path, within });
+        if (gate.hasRestored()) {
+          persist({ guide: record.createdAt, section: sectionAt(blockIndex), path: listBlocks[blockIndex].file.path, within });
+        }
       }}
       {...(continuous
         ? {
@@ -480,7 +508,7 @@ function SectionHeading({
   return (
     <View style={{ gap: 6, padding: inset, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: fontSizes(theme).sm }}>
           Section {index + 1} of {count} · {files} {files === 1 ? "file" : "files"}
           {viewed ? " · Viewed" : ""}
         </Text>
@@ -496,11 +524,11 @@ function SectionHeading({
           <Button theme={theme} size="xs" label="Next" icon="ChevronRight" disabled={onNext == null} onPress={() => onNext?.()} />
         </View>
       </View>
-      <Text style={{ color: theme.colors.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>
+      <Text style={{ color: theme.colors.foreground, ...textSize(theme, "base"), fontWeight: "600" }}>
         {section.title}
       </Text>
       {section.description === "" ? null : (
-        <Text style={{ color: theme.colors.foreground, fontSize: 14, lineHeight: 20 }}>{section.description}</Text>
+        <Text style={{ color: theme.colors.foreground, ...textSize(theme, "base") }}>{section.description}</Text>
       )}
     </View>
   );

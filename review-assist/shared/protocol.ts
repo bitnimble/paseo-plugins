@@ -7,6 +7,7 @@ import {
   failedSchema,
   lineTokensSchema,
   targetFields,
+  textChunkSchema,
 } from "../kit/shared/protocol";
 import { guideSectionSchema } from "./guide";
 
@@ -220,11 +221,10 @@ export const peekRpc = definePackedRpc({
 export const MONACO_ASSETS = ["script", "css", "worker"] as const;
 export type MonacoAsset = (typeof MONACO_ASSETS)[number];
 
-/** Read in pieces from `offset` until `total`, so no single message carries megabytes. */
 export const monacoRpc = definePackedRpc({
   name: "review.monaco",
   input: z.object({ asset: z.enum(MONACO_ASSETS), offset: z.number().int().nonnegative() }),
-  output: z.object({ text: z.string(), total: z.number().int() }),
+  output: textChunkSchema,
 });
 
 const jobSchema = z.discriminatedUnion("status", [
@@ -262,4 +262,11 @@ export const generateRpc = defineRpc({
   name: "review.generate",
   input: z.object({ ...targetFields, workspaceId: z.string() }),
   output: z.object({ job: jobSchema }),
+});
+
+/** Stops a running generation, archiving its agents; the guide it would have replaced stays. */
+export const cancelGenerationRpc = defineRpc({
+  name: "review.generate.cancel",
+  input: z.object(targetFields),
+  output: z.object({}),
 });

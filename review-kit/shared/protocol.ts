@@ -27,6 +27,9 @@ const deflatedSchema = z.object({ deflated: z.string() }).strict();
 /** An output's JSON, raw-deflated and base64-encoded. */
 export type Deflated = z.infer<typeof deflatedSchema>;
 
+/** `@getpaseo/plugin`'s RPC wire type, which it doesn't export; generic RPC wrappers need to name it. */
+export type PluginWireInput<Value> = Value extends Uint8Array ? Uint8Array : Value;
+
 export function isDeflated(output: unknown): output is Deflated {
   return deflatedSchema.safeParse(output).success;
 }
@@ -39,35 +42,6 @@ export function definePackedRpc<Input extends z.ZodType, Output extends z.ZodTyp
 }) {
   return defineRpc({ ...definition, output: z.union([deflatedSchema, definition.output]) });
 }
-
-const updateStatusSchema = z.discriminatedUnion("status", [
-  z.object({
-    status: z.literal("available"),
-    current: z.string(),
-    target: z.string(),
-    /** Links to the changes between the two. */
-    review: z.string().nullable(),
-    /** Why the last attempt to install it failed. */
-    failure: z.string().nullable(),
-  }),
-  z.object({ status: z.literal("updating") }),
-  z.object({ status: z.literal("current"), revision: z.string() }),
-  z.object({ status: z.literal("unavailable"), reason: z.string() }),
-]);
-export type UpdateStatus = z.infer<typeof updateStatusSchema>;
-
-export const updateStatusRpc = defineRpc({
-  name: "review.update.status",
-  input: z.object({}),
-  output: updateStatusSchema,
-});
-
-/** Starts installing the update, which restarts the plugin once it's built. */
-export const updateRpc = defineRpc({
-  name: "review.update.apply",
-  input: z.object({}),
-  output: z.object({}),
-});
 
 export const HIGHLIGHT_STYLES = [
   "keyword",
@@ -106,67 +80,14 @@ export const paletteRpc = defineRpc({
   output: z.object({ colors: z.record(z.string(), z.string()) }),
 });
 
-const hexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i);
+/** A text read in pieces from `offset` until `total`, so no single message carries megabytes. */
+export const textChunkSchema = z.object({ text: z.string(), total: z.number().int() });
 
-const mermaidPaletteSchema = z.object({
-  dark: z.boolean(),
-  background: hexColorSchema,
-  surface: hexColorSchema,
-  foreground: hexColorSchema,
-  muted: hexColorSchema,
-  border: hexColorSchema,
-  added: hexColorSchema,
-  removed: hexColorSchema,
-  changed: hexColorSchema,
-});
-export type MermaidPalette = z.infer<typeof mermaidPaletteSchema>;
-
-const MAX_MERMAID_CHARS = 200_000;
-
-/** How many links from a change a diagram's diff keeps, until its reader asks for more or fewer. */
-export const MERMAID_DEFAULT_DISTANCE = 1;
-export const MERMAID_MAX_DISTANCE = 9;
-
-const mermaidOutcomeSchema = z.discriminatedUnion("status", [
-  /** `width` and `height` in points; a PNG has twice the pixels. `truncated` when nodes were left out. */
-  z.object({
-    status: z.literal("ready"),
-    uri: z.string(),
-    width: z.number(),
-    height: z.number(),
-    truncated: z.boolean(),
-  }),
-  /** Why there is no picture, such as a kind it does not diff or a parse error. */
-  z.object({ status: z.literal("unavailable"), reason: z.string() }),
-]);
-export type MermaidOutcome = z.infer<typeof mermaidOutcomeSchema>;
-
-const mermaidImageFields = { format: z.enum(["svg", "png"]), palette: mermaidPaletteSchema };
-
-const mermaidDiffSchema = z.object({
-  before: z.string().max(MAX_MERMAID_CHARS),
-  after: z.string().max(MAX_MERMAID_CHARS),
-  ...mermaidImageFields,
-  /** Links from a change that nodes are kept within. */
-  distance: z.number().int().min(1).max(MERMAID_MAX_DISTANCE),
-});
-export type MermaidDiff = z.infer<typeof mermaidDiffSchema>;
-
-/** Draws `before` laid over `after`; SVG for the web, PNG where images can't be SVG. */
-export const mermaidRpc = definePackedRpc({
-  name: "review.mermaid",
-  input: mermaidDiffSchema,
-  output: mermaidOutcomeSchema,
-});
-
-const mermaidDrawSchema = z.object({ source: z.string().max(MAX_MERMAID_CHARS), ...mermaidImageFields });
-export type MermaidDraw = z.infer<typeof mermaidDrawSchema>;
-
-/** Draws any kind of diagram as written. */
-export const mermaidDrawRpc = definePackedRpc({
-  name: "review.mermaid.draw",
-  input: mermaidDrawSchema,
-  output: mermaidOutcomeSchema,
+/** The script of the page that draws mermaid diagrams. */
+export const mermaidPageRpc = definePackedRpc({
+  name: "review.mermaid.page",
+  input: z.object({ offset: z.number().int().nonnegative() }),
+  output: textChunkSchema,
 });
 
 const MAX_MARKDOWN_CHARS = 500_000;
@@ -315,21 +236,6 @@ export const stateChangeRpc = definePackedRpc({
   name: "review.state-change",
   input: z.object({ ...targetFields, change: stateChangeSchema }),
   output: reviewStateSchema,
-});
-
-const agentChoiceSchema = z.object({
-  id: z.string(),
-  title: z.string().nullable(),
-  provider: z.string(),
-  status: z.string(),
-});
-export type AgentChoice = z.infer<typeof agentChoiceSchema>;
-
-/** The workspace's agents a review can go to, most recently used first. */
-export const agentsRpc = defineRpc({
-  name: "review.agents",
-  input: z.object({ workspaceId: z.string() }),
-  output: z.object({ agents: z.array(agentChoiceSchema) }),
 });
 
 const reviewerSchema = z.discriminatedUnion("kind", [

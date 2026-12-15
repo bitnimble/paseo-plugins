@@ -2,6 +2,7 @@ import { expect, jest, test } from "@jest/globals";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import type { ComponentProps } from "react";
 import type { View as HostView } from "react-native";
 import { GuidedView } from "../client/guided-view";
 import { parseDiff } from "../kit/shared/diff";
@@ -80,6 +81,7 @@ function renderGuide(
   sections: ViewOptions["sections"],
   onSection: (index: number) => void,
   paneShown = false,
+  props: Partial<ComponentProps<typeof GuidedView>> = {},
 ): void {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
@@ -95,6 +97,7 @@ function renderGuide(
         guide={{ job: null, record, diff }}
         guideError={null}
         generate={() => undefined}
+        cancelGeneration={() => undefined}
         section={0}
         onSection={onSection}
         onScroll={() => undefined}
@@ -102,6 +105,7 @@ function renderGuide(
         viewedMarks={[]}
         setViewed={() => undefined}
         comments={{ comments: [], save: () => undefined, remove: () => undefined }}
+        {...props}
       />
     </QueryClientProvider>,
   );
@@ -172,6 +176,7 @@ test("a file however long starts open, cut short rather than collapsed", () => {
         }}
         guideError={null}
         generate={() => undefined}
+        cancelGeneration={() => undefined}
         section={0}
         onSection={() => undefined}
         onScroll={() => undefined}
@@ -183,6 +188,16 @@ test("a file however long starts open, cut short rather than collapsed", () => {
     </QueryClientProvider>,
   );
   expect(screen.getByLabelText("Collapse long.ts")).toBeTruthy();
+});
+
+test("an analysis under way offers to cancel it", () => {
+  const cancelGeneration = jest.fn();
+  const job = { status: "running", agentId: null, startedAt: "2026-12-02T00:00:00.000Z" } as const;
+  renderGuide(false, "paged", () => undefined, false, { guide: { job, record, diff }, cancelGeneration });
+
+  expect(screen.getByText("Analysing changes…")).toBeTruthy();
+  fireEvent.press(screen.getByLabelText("Cancel"));
+  expect(cancelGeneration).toHaveBeenCalledTimes(1);
 });
 
 test("a section in the side pane folds its files away, leaving the others", () => {

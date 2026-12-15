@@ -11,13 +11,14 @@ as its diagram: any kind mermaid draws, from flowcharts and sequence diagrams to
 charts and pies. Images show from the web or from files beside the document, up to 4 MB. The arrow
 beside a heading folds its section away, up to the next heading as high, and an image, a diagram,
 or a code block or table of six or more lines or rows, folds to a one-line summary under the arrow
-above it; comments in what's folded stay showing. A link to another markdown document opens it in place, with **Back** in the
-toolbar to return; web links open in the browser.
+above it; comments in what's folded stay showing. A link to another markdown document opens it in place, with **Back** and
+**Forward** in the toolbar, or Alt+Left and Alt+Right, to step through the documents followed; web
+links open in the browser.
 
 Ctrl+F, or Cmd+F on a Mac, finds text in the document, ignoring case: every match is marked, Enter
 and Shift+Enter or the arrows step through them, scrolling each into view and unfolding what hides
-it, and Escape closes the bar. It finds in the panel you last clicked or typed in. On a touchscreen,
-**Find** in the toolbar opens it.
+it, and Escape closes the bar. On a touchscreen, **Find** in the toolbar opens it. The keys work in
+the focused panel, and can be changed in **Settings → Shortcuts**.
 
 Hover a block, or a line of a code block or row of a table, and press **+** to comment on the lines
 it is written on. Drag the **+** over the blocks below or above, or shift-click another **+**, to
@@ -44,10 +45,6 @@ edits** applies them without an agent.
 **Settings → Plugins → Markdown review → Load web images**, on by default, shows a document's images
 from the web as it opens. Off, each waits for a tap, so opening a document doesn't tell an image's
 server you read it.
-
-**Updates**, on the same page, asks Paseo whether the source the plugin was
-installed from has a newer version, and links to the changes. Nothing is installed until you press
-**Update**, which runs Paseo's own plugin updater on the daemon host.
 
 Draft comments are stored on the daemon host under `~/.cache/paseo-markdown-review` (or
 `$XDG_CACHE_HOME`), kept per repository for documents in one and per directory otherwise.

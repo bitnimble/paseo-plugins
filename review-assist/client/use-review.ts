@@ -14,6 +14,7 @@ import {
   type GuideRecord,
   type Trust,
   diffRpc,
+  cancelGenerationRpc,
   generateRpc,
   guideJobRpc,
   guideRpc,
@@ -55,6 +56,7 @@ export interface Review {
   readonly refreshing: boolean;
   refresh(): void;
   generate(): void;
+  cancelGeneration(): void;
   setViewed(marks: readonly ViewedMark[], viewed: boolean): void;
   saveComment(comment: DraftComment): void;
   deleteComment(id: string): void;
@@ -83,6 +85,7 @@ export function useReview(input: {
   const readGuide = usePackedRpc(guideRpc);
   const readGuideJob = useRpc(guideJobRpc);
   const startGeneration = useRpc(generateRpc);
+  const stopGeneration = useRpc(cancelGenerationRpc);
   const readTrust = useRpc(trustRpc);
   const writeTrust = useRpc(setTrustRpc);
   const target = { directory: directory ?? "", mode };
@@ -122,6 +125,15 @@ export function useReview(input: {
     onSuccess: (result) => queryClient.setQueryData(trustKey, result),
   });
 
+  const cancellation = useMutation({
+    mutationFn: () => stopGeneration(target),
+    onSuccess: async () => {
+      await queryClient.cancelQueries({ queryKey: guideKey });
+      queryClient.setQueryData(guideKey, (old: typeof guideQuery.data) => old && { ...old, job: null });
+      await queryClient.invalidateQueries({ queryKey: guideKey });
+    },
+    onError: (error) => toast.error(`Could not cancel the guided review: ${messageOf(error)}`),
+  });
   const generation = useMutation({
     mutationFn: () => startGeneration({ ...target, workspaceId }),
     onSuccess: ({ job }) => {
@@ -175,6 +187,7 @@ export function useReview(input: {
       void guideQuery.refetch();
     },
     generate: () => generation.mutate(),
+    cancelGeneration: () => cancellation.mutate(),
     setViewed: reviewState.setViewed,
     saveComment: reviewState.saveComment,
     deleteComment: reviewState.deleteComment,

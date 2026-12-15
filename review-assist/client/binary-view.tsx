@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Image, Pressable, Text, type TextStyle, View } from "react-native";
 import { Button } from "../kit/client/controls";
+import { fontSizes } from "../kit/client/font-sizes";
 import { useImageSize } from "../kit/client/image-size";
 import { formatBytes } from "../kit/client/palette";
 import type { DiffFile } from "../kit/shared/diff";
@@ -105,7 +106,7 @@ function ImageSide({ theme, label, side, edge }: { theme: PluginTheme; label: st
   const uri = image?.uri ?? null;
   const measured = useImageSize(uri);
   const size = measured === "failed" ? null : measured;
-  const muted = { fontSize: 12, color: theme.colors.foregroundMuted };
+  const muted = { fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted };
   const details =
     image == null
       ? "Not shown"

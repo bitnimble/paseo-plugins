@@ -14,6 +14,7 @@ import type { DiffFile } from "../shared/diff";
 import type { DraftComment } from "../shared/protocol";
 import type { SideLine } from "../shared/sides";
 import { Button } from "./controls";
+import { codeLineHeight, fontSizes, textSize } from "./font-sizes";
 import { CentreAboveKeyboard } from "./keyboard";
 import { CODE_SURFACE, MONOSPACE, tint } from "./palette";
 import { hasMouse } from "./web";
@@ -130,7 +131,7 @@ export function UnplacedCards({
         <CommentSlot key={cardKey(card)} theme={theme} file={block.file} card={card} comments={comments} />
       ))}
       {elsewhere === 0 ? null : (
-        <Text style={{ fontSize: 12, lineHeight: 18, paddingHorizontal: 12, paddingVertical: 6, color: theme.colors.foregroundMuted }}>
+        <Text style={{ ...textSize(theme, "sm"), paddingHorizontal: 12, paddingVertical: 6, color: theme.colors.foregroundMuted }}>
           {elsewhere === 1
             ? "1 comment on this file is on a line another section shows."
             : `${elsewhere} comments on this file are on lines other sections show.`}
@@ -195,7 +196,7 @@ function CommentCard({
     <View style={cardStyle(theme)}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon name="MessageSquare" size={12} color={theme.colors.foregroundMuted} />
-        <Text style={{ flex: 1, fontSize: 12, color: theme.colors.foregroundMuted }}>
+        <Text style={{ flex: 1, fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted }}>
           {rangeDescription(comment)} · Unsent
         </Text>
         <Button theme={theme} size="xs" variant="ghost" label="Edit" onPress={onEdit} />
@@ -203,7 +204,7 @@ function CommentCard({
       </View>
       <Excerpt theme={theme} excerpt={comment.excerpt} />
       {comment.body === "" ? null : (
-        <Text style={{ fontSize: 14, lineHeight: 20, color: theme.colors.foreground }} selectable>
+        <Text style={{ ...textSize(theme, "base"), color: theme.colors.foreground }} selectable>
           {comment.body}
         </Text>
       )}
@@ -218,7 +219,7 @@ function Excerpt({ theme, excerpt }: { theme: PluginTheme; excerpt: string | nul
   return (
     <Text
       numberOfLines={3}
-      style={{ fontSize: 13, lineHeight: 18, color: colors.foregroundMuted, borderLeftWidth: 2, borderLeftColor: colors.accent, paddingLeft: 8 }}
+      style={{ ...textSize(theme, "sm"), color: colors.foregroundMuted, borderLeftWidth: 2, borderLeftColor: colors.accent, paddingLeft: 8 }}
     >
       {excerpt}
     </Text>
@@ -227,15 +228,16 @@ function Excerpt({ theme, excerpt }: { theme: PluginTheme; excerpt: string | nul
 
 function SuggestionPreview({ theme, suggestion }: { theme: PluginTheme; suggestion: Suggestion }) {
   const { colors } = theme;
+  const code = suggestionCode(theme);
   const rows = (text: string, sign: string, color: string) =>
     (text === "" ? [] : text.split("\n")).map((line, i) => (
-      <Text key={`${sign}${i}`} style={{ ...suggestionCode, color: colors.foreground, backgroundColor: tint(color, 0.15) }}>
+      <Text key={`${sign}${i}`} style={{ ...code, color: colors.foreground, backgroundColor: tint(color, 0.15) }}>
         {sign} {line}
       </Text>
     ));
   return (
     <View style={{ gap: 4 }}>
-      <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>Suggested change, made when sent</Text>
+      <Text style={{ fontSize: fontSizes(theme).sm, color: colors.foregroundMuted }}>Suggested change, made when sent</Text>
       <View style={{ borderRadius: 6, borderWidth: 1, borderColor: colors.border, overflow: "hidden" }} dataSet={CODE_SURFACE}>
         {rows(suggestion.original, "-", colors.statusDanger)}
         {rows(suggestion.replacement, "+", colors.statusSuccess)}
@@ -301,7 +303,7 @@ function CommentComposer({
   );
   return (
     <View ref={card} style={cardStyle(theme)}>
-      <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>
+      <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted }}>
         {rangeDescription(target)}
         {widenHint != null && !hasMouse() ? ` · ${widenHint}` : ""}
       </Text>
@@ -321,7 +323,7 @@ function CommentComposer({
       />
       {suggestion == null ? null : (
         <View style={{ gap: 4 }}>
-          <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>
+          <Text style={{ fontSize: fontSizes(theme).sm, color: theme.colors.foregroundMuted }}>
             Replacement, made on send without the agent; empty deletes the lines
           </Text>
           <View dataSet={CODE_SURFACE}>
@@ -336,7 +338,7 @@ function CommentComposer({
               autoCapitalize="none"
               autoCorrect={false}
               spellCheck={false}
-              style={{ ...inputStyle(theme, 0), ...suggestionCode }}
+              style={{ ...inputStyle(theme, 0), ...suggestionCode(theme) }}
             />
           </View>
         </View>
@@ -385,7 +387,10 @@ function useFocusOnceLaidOut(enabled: boolean): {
   return { ref, onLayout, refocus };
 }
 
-const suggestionCode = { fontFamily: MONOSPACE, fontSize: 12, lineHeight: 18 } as const;
+function suggestionCode(theme: PluginTheme) {
+  const { code } = fontSizes(theme);
+  return { fontFamily: MONOSPACE, fontSize: code, lineHeight: codeLineHeight(code) } as const;
+}
 
 function inputStyle(theme: PluginTheme, minHeight: number) {
   return {
@@ -396,8 +401,7 @@ function inputStyle(theme: PluginTheme, minHeight: number) {
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface0,
     color: theme.colors.foreground,
-    fontSize: 14,
-    lineHeight: 20,
+    ...textSize(theme, "base"),
     textAlignVertical: "top",
   } as const;
 }
