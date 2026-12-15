@@ -38,7 +38,7 @@ import { type CodeSource, reviewMonaco } from "./monaco/review-monaco";
 import { syntaxRegions } from "./monaco/syntax-regions";
 import { THEME_NAME } from "./monaco/theme";
 import { useSyntaxDiff } from "./use-code";
-import { asEditorHost, asOverflowHost, keepMovedCodeCompare, scrollSidewaysOnWheel, signFirstDeletedRows } from "./web";
+import { EDITOR_LAYERS_Z_INDEX, asEditorHost, asOverflowHost, keepMovedCodeCompare, scrollSidewaysOnWheel, signFirstDeletedRows } from "./web";
 import { ContentTop, PinnedHeight, useViewport } from "./windowed-rows";
 
 const SCROLLBAR_SIZE = 10;
@@ -465,7 +465,15 @@ export function MonacoFileDiff(props: MonacoFileDiffProps) {
           {visible ? (
             <View
               pointerEvents="box-none"
-              style={{ position: "absolute", top: 0, left: 0, right: 0, height: frameHeight, overflow: "hidden" }}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                height: frameHeight,
+                overflow: "hidden",
+                zIndex: EDITOR_LAYERS_Z_INDEX,
+              }}
               // Clipped, not hidden: a composer's autofocus would scroll a hidden-overflow box, shifting every card.
               dataSet={CARDS_CLIP}
             >

@@ -94,6 +94,9 @@ declare class Worker {
 
 const STICKY_STYLE_ID = "review-assist-sticky";
 const UI_SMALL_TEXT_VAR = "--review-assist-small-text";
+const EDITOR_HOST_CLASS = "review-editor-host";
+/** Over the editor's own layers, such as its scrollbars, and under its context menu. */
+export const EDITOR_LAYERS_Z_INDEX = 100;
 
 const EXTRA_CSS = `
 .review-comment-glyph { cursor: pointer; opacity: 0.8; }
@@ -117,6 +120,7 @@ const EXTRA_CSS = `
 .review-jump-glyph { cursor: pointer; opacity: 0.8; }
 .review-jump-glyph:hover { opacity: 1; }
 .review-jump-margin { z-index: 1; } /* else the margin's overlays cover it */
+.${EDITOR_HOST_CLASS} { z-index: auto !important; } /* a View's own z-index 0 traps the context menu under the comment cards */
 .review-jump-margin .review-jump-glyph { opacity: 0; width: 18px; text-align: center; }
 .review-jump-margin:hover .review-jump-glyph, .review-jump-margin .review-jump-glyph:focus-visible { opacity: 1; }
 `;
@@ -217,9 +221,12 @@ export function asOverflowHost(node: object): EditorContainer {
   return asEditorContainer(node);
 }
 
-/** Themes what Monaco mounts beside its editor in here, like a context menu under `fixedOverflowWidgets`. */
+/**
+ * Themes what Monaco mounts beside its editor in here, like a context menu under `fixedOverflowWidgets`, and lets
+ * it stack over sibling layers; a layer over the editor takes `EDITOR_LAYERS_Z_INDEX`.
+ */
 export function asEditorHost(node: object): EditorContainer {
-  (node as unknown as ElementNode).classList.add("monaco-component");
+  (node as unknown as ElementNode).classList.add("monaco-component", EDITOR_HOST_CLASS);
   return asEditorContainer(node);
 }
 
