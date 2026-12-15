@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -221,6 +221,21 @@ test("viewed marks and comments persist through concurrent writes and a new guid
   });
   const slotName = createHash("sha256").update(`${repo}\0uncommitted`).digest("hex").slice(0, 32);
   assert.deepEqual(readdirSync(cache).sort(), [`${slotName}.json`, `${slotName}.state.json`]);
+});
+
+test("a review state that no longer reads is set aside rather than overwritten by the next change", async () => {
+  const cache = scratchDirectory();
+  const slot = target("/repo");
+  const slotName = createHash("sha256").update(`${slot.directory}\0uncommitted`).digest("hex").slice(0, 32);
+  const unreadable = JSON.stringify({ viewed: [], comments: [{ id: "c1", from: "a newer version" }] });
+  writeFileSync(join(cache, `${slotName}.state.json`), unreadable);
+
+  assert.deepEqual(await new ReviewStates(cache).read(slot), { viewed: [], comments: [] });
+  await new ReviewStates(cache).apply(slot, { kind: "viewed", marks: [{ path: "a.ts", fingerprint: "1" }], viewed: true });
+
+  const kept = readdirSync(cache).filter((name) => name.startsWith(`${slotName}.state.json.unreadable-`));
+  assert.equal(kept.length, 1);
+  assert.equal(readFileSync(join(cache, kept[0]), "utf8"), unreadable);
 });
 
 test("an unusable answer fails the job and keeps the agent for inspection", async () => {

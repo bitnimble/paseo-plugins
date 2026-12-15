@@ -53,15 +53,22 @@ export class JsonSlots<Value> {
   }
 }
 
-/** Null when the file is missing or does not match `schema`; other read errors reject. */
+/**
+ * Null when the file is missing or does not match `schema`, which moves it aside to `<file>.unreadable-<time>`;
+ * other read errors reject.
+ */
 async function readJsonFile<Value>(file: string, schema: ZodType<Value>): Promise<Value | null> {
   // Only a missing file is empty: treating EACCES or EMFILE as empty lets the next write wipe it.
   const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  const parsed = schema.safeParse(text == null ? null : parseJson(text));
-  return parsed.success ? parsed.data : null;
+  if (text == null) return null;
+  const parsed = schema.safeParse(parseJson(text));
+  if (parsed.success) return parsed.data;
+  // Kept, not overwritten by the next write: a schema change would otherwise wipe saved comments.
+  await rename(file, `${file}.unreadable-${Date.now()}`);
+  return null;
 }
 
 async function writePrivateJson(directory: string, file: string, value: unknown): Promise<void> {
